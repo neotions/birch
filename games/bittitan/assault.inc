@@ -206,6 +206,8 @@ void Game::start_assault() {
     using enum assault::Part;
     using Kind = assault::Kind;
     using Deployment = assault::Deployment;
+    const bool remote = arena_->layout() == Arena::Layout::assaultView;
+    auto previous = std::move(assault_);
     assault_ = std::make_unique<assault::MatchState>();
     auto &a = *assault_;
     static_assert(Match::lastActor < 185);
@@ -224,19 +226,28 @@ void Game::start_assault() {
                                arena_->physics(), birch::Aabb{center - hull, center + hull})});
     }
     match_.stage = Match::Stage::live;
-    for (int i = 0; i <= 6; i++) {
-        auto goal = assault::center(i);
-        if (i == 2 || i == 3)
-            goal.z -= 18;
-        if (i == 6)
-            goal.z -= 9;
-        a.paths[i].build(arena_->physics(), i, goal);
+    if (previous && !remote) {
+        a.paths = std::move(previous->paths);
+        a.boarding = std::move(previous->boarding);
+        a.headExit = std::move(previous->headExit);
     }
-    a.boarding = a.paths[2];
-    a.boarding.route({112, 940, 221});
-    a.headExit = a.paths[3];
-    a.headExit.route({112, 1100, 281});
-    a.deploy(0);
+    previous.reset();
+    if (!remote && a.paths[0].next.empty()) {
+        for (int i = 0; i <= 6; i++) {
+            auto goal = assault::center(i);
+            if (i == 2 || i == 3)
+                goal.z -= 18;
+            if (i == 6)
+                goal.z -= 9;
+            a.paths[i].build(arena_->physics(), i, goal);
+        }
+        a.boarding = a.paths[2];
+        a.boarding.route({112, 940, 221});
+        a.headExit = a.paths[3];
+        a.headExit.route({112, 1100, 281});
+    }
+    if (!remote)
+        a.deploy(0);
     auto device = [&](assault::Part part, Vec3 from, Vec3 to, Vec3 size) {
         assault::Device d{part, from, to, size, from, 0, 0, {}};
         if (part != vent && part != cable)
@@ -294,6 +305,8 @@ void Game::start_assault() {
     for (float side : {-1.F, 1.F})
         target(Kind::turret, 1, 6, assault::center(6) + Vec3{side * 16, -1.7F, -6},
                {2.4F, 2.3F, 2.4F}, 360, Deployment::lastStand);
+    if (remote)
+        return;
     populate_drones();
     static_assert(assault::MatchState::pilots <= Match::seats);
     replace_seat(1, "Pilot", assaultKit_);
@@ -1281,15 +1294,10 @@ void Game::assault_battery() {
     }
 }
 
-void Game::step_assault(const Input &input, int deployment) {
+void Game::step_assault() {
     if (phase_ != Phase::active) {
-        if (input.restart) {
-            assault_.reset();
-            restart(Chassis::pilot);
-        } else {
-            sounds_ = {};
-            age_effects();
-        }
+        sounds_ = {};
+        age_effects();
         return;
     }
     auto &a = *assault_;
@@ -1300,13 +1308,6 @@ void Game::step_assault(const Input &input, int deployment) {
     pilot_ = {};
     age_effects();
     auto &local = squad_.at(match_.local);
-    if (input.loadout >= 0) {
-        const auto kit = Loadout::unpack(input.loadout);
-        if (kit.valid()) {
-            assaultKit_ = kit;
-            queue_loadout(match_.local, kit);
-        }
-    }
     for (auto &[key, s] : squad_)
         s.player.dome = decay(s.player.dome);
     step_heroes();
@@ -1314,10 +1315,20 @@ void Game::step_assault(const Input &input, int deployment) {
     // controllers explicitly so a parked chassis never receives a second turn.
     for (int id = 1; id <= assault::MatchState::pilots; ++id) {
         auto &s = squad_.at(id);
-        const bool human = id == match_.local && !a.autoplay;
+        const auto &seat = match_.roster[id];
+        const bool human = seat.human && seat.ready && !seat.disconnected && !a.autoplay;
         s.cues = {};
-        s.deployment = human && input.callDrop ? deployment : -1;
-        s.input = human ? input : s.player.armor > 0 ? assault_bot(id) : Input{};
+        if (!human) {
+            s.deployment = -1;
+            s.input = s.player.armor > 0 ? assault_bot(id) : Input{};
+        } else if (s.input.loadout >= 0) {
+            const auto kit = Loadout::unpack(std::exchange(s.input.loadout, -1));
+            if (kit.valid()) {
+                if (id == match_.local && !match_.online)
+                    assaultKit_ = kit;
+                queue_loadout(id, kit);
+            }
+        }
         step_control(id);
     }
     match_.localEquipTicks = equip_window_ticks(match_.local);
@@ -1362,7 +1373,7 @@ void Game::step_assault(const Input &input, int deployment) {
     for (auto &[key, s] : squad_) {
         int id = int(key);
         auto &p = s.player;
-        if (id != 1)
+        if (id != match_.local)
             allies_[key] = p;
         if (p.armor <= 0 || Match::parked(id))
             continue;
@@ -1402,9 +1413,12 @@ void Game::step_assault(const Input &input, int deployment) {
     }
     if (!result)
         step_transports();
-    kills_ = match_.roster[1].kills;
-    local.player.points = match_.roster[1].points;
-    local.player.awards = match_.roster[1].awards;
+    kills_ = match_.roster[match_.local].kills;
+    for (int id = 1; id <= assault::MatchState::pilots; ++id) {
+        auto &pilot = squad_.at(id).player;
+        pilot.points = match_.roster[id].points;
+        pilot.awards = match_.roster[id].awards;
+    }
     player_ = local.player;
     if (result) {
         phase_ = result > 0 ? Phase::victory : Phase::defeat;
@@ -1862,6 +1876,28 @@ void check_assault(bool fullRound) {
         std::cout << "PASS Assault Titan meter, covered site, all walkers, pilot and bot drops, "
                      "dome, boarding, parking, Last Stand, ejection and respawn" << std::endl;
         std::cout << "PASS Assault spawn, road, lift, overtime, capture lock and core" << std::endl;
+        g.assault_.reset();
+        g.restart(Chassis::pilot);
+        g.match_.online = true;
+        g.replace_seat(2, "Guest", Loadout::unpack(78));
+        auto &earth = g.squad_.at(1);
+        auto &mars = g.squad_.at(2);
+        const auto earthYaw = earth.player.yaw;
+        const auto marsYaw = mars.player.yaw;
+        earth.input.yawDelta = .25F;
+        mars.input.yawDelta = -.25F;
+        earth.input.loadout = 78;
+        mars.input.loadout = 15;
+        g.step_basin();
+        require(g.match_.roster[1].next.primary == 7 && g.match_.roster[2].next.primary == 1 &&
+                    flight::wrap(earth.player.yaw - earthYaw) < -.1F &&
+                    flight::wrap(mars.player.yaw - marsYaw) > .1F,
+                "Independent Assault pilot inputs");
+        g.match_.roster[2].disconnected = true;
+        mars.input.loadout = 78;
+        g.step_basin();
+        require(g.match_.roster[2].next.primary == 1, "Disconnected Assault pilot changed kit");
+        std::cout << "PASS Assault host tick independent pilots and bot takeover" << std::endl;
         return;
     }
     auto &round = *g.assault_;

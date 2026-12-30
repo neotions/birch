@@ -1,6 +1,6 @@
 # Bit Titans 0.23.0 on Birch 0.8.1
 
-Launch `bittitan.exe` to open **Play**. Choose **Domination** for multiplayer or **Olympus Assault** for a local 6v6 bot match. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and **Second Shift** work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
+Launch `bittitan.exe` to open **Play**. The development build adds **Olympus Assault** alongside **Domination** in Multiplayer. Choose **Olympus Assault** in Solo to play against bots offline. The published 0.23.0 client only offers local Assault. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and **Second Shift** work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
 In a lobby, during the opening countdown or on the results screen, **Esc** or **B** asks before leaving. **Stay** is selected first. Press Esc or B again to cancel, or choose the second option and confirm with Enter, A or a click. During play, Esc still opens pause. Leaving, returning to the title and quitting from a session all ask first.
 
@@ -53,7 +53,7 @@ Choose **Solo → Roam** to start on an empty level field. Run, slide and jump a
 
 ## Olympus Assault
 
-Choose **Play → Olympus Assault** to join Earth with your selected pilot class. Each side also fields 30 grunts, 12 Hornets, 1 Harpoon and 3 Locusts. Use 1–3 for the weapons in that kit, L for loadouts and Tab for the scoreboard. A loadout change outside the equip window takes effect on respawn.
+The online room balances arriving pilots across Earth and Mars. Bots cover open seats. In Solo you join Earth with your selected pilot class. Each side also fields 30 grunts, 12 Hornets, 1 Harpoon and 3 Locusts. Use 1–3 for the weapons in that kit, L for loadouts and Tab for the scoreboard. A loadout change outside the equip window takes effect on respawn.
 
 Kills and captures fill the Titan meter. At 20 points, press **T** to select one of the seven ground Titans. Aim at open ground and press **Fire** to confirm or **Aim** to cancel. Covered sites and moving platforms are blocked. A rejected drop keeps your points. The walker lands after 2.5 seconds under a protective dome. Hold **F** nearby to board, hold it again to park, or press **X** during Last Stand to eject. A parked walker stays yours across pilot respawns. Bot pilots earn, drop and board their own Titans.
 

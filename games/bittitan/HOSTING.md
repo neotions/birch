@@ -1,4 +1,25 @@
-# Bit Titans 0.23.0 · Domination hosting
+# Bit Titans hosting
+
+## Olympus Assault in the development build
+
+Build the client, host and account helper together from this revision. The published
+0.23.0 binaries predate online Assault. The gateway starts a separate 12-seat
+`bittitan_host --account-pipe --assault` process. Players share the existing account
+service, server identity and public port. Assault has its own tickets, simulation,
+objective updates and protocol `0x42547b`. The first arrival starts the match.
+Open seats run bots. After the core falls or time expires, the room shows results
+for ten seconds and starts the next match with connected pilots.
+
+Use `bittitan_accounts assault-status` to check Assault independently. On a server
+with the profile mounted at `/data`, add `--local --config /data/bittitan-multiplayer.json`.
+A healthy empty room reports 0 of 12. The optional `--featured olympus` setting
+launches a separate legacy playlist and has no role in enabling Assault.
+
+Run `bittitan_host --assault-network-check` to exercise two clients via loopback.
+For rehearsal, join from two Windows clients with separate accounts and confirm
+both see the same capture progress before promoting a build.
+
+## Published 0.23.0 · Domination hosting
 
 Use the matching 0.23.0 client, native host and account helper. Match protocol
 `0x425478` carries six individual rewards in the owner's snapshot alongside the

@@ -129,7 +129,7 @@ func (h *accountHost) place(conn net.Conn, which matchmaking.Room, request strin
 		fmt.Fprintln(conn, "CHANGED")
 		return
 	}
-	room, available := h.rooms.Select(which, dominationLimit)
+	room, available := h.rooms.Select(which, roomLimit(which))
 	if room == nil {
 		fmt.Fprintln(conn, "UNAVAILABLE")
 		return

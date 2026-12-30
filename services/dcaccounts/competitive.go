@@ -38,22 +38,22 @@ func runCompetitive(parent context.Context, listener net.Listener, path string, 
 	users := accounts.New(store, rooms.NameInUse)
 	h := accountHost{config: cfg, party: p, users: users, rooms: rooms}
 	cfg.awards = users
-	modes := []string{"--domination"}
+	modes := map[matchmaking.Room]string{matchmaking.Domination: "--domination", matchmaking.Assault: "--assault"}
 	if cfg.featuredMap != "" {
-		modes = append(modes, "--featured")
+		modes[matchmaking.Featured] = "--featured"
 	}
 	fmt.Fprintf(output, "%s gateway ready on TCP %d. Discord required. Starting %v.\n", gameTitle, p.address.Port(), modes)
 	var workers sync.WaitGroup
-	failed := make(chan error, 2)
+	failed := make(chan error, len(modes))
 	for which, mode := range modes {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
 			var stats *runtimeRecorder
-			if which == int(matchmaking.Domination) {
+			if which == matchmaking.Domination {
 				stats = recorder
 			}
-			err := supervise(ctx, rooms, matchmaking.Room(which), func() (*accountHost, func() error, error) {
+			err := supervise(ctx, rooms, which, func() (*accountHost, func() error, error) {
 				return startCompetitive(ctx, path, cfg, p, stats, mode)
 			}, time.Second)
 			if err != nil {
@@ -65,7 +65,10 @@ func runCompetitive(parent context.Context, listener net.Listener, path string, 
 	cancel()
 	workers.Wait()
 	close(failed)
-	return errors.Join(err, <-failed, <-failed)
+	for failure := range failed {
+		err = errors.Join(err, failure)
+	}
+	return err
 }
 
 func supervise(ctx context.Context, rooms *matchmaking.Directory[*accountHost], which matchmaking.Room, start func() (*accountHost, func() error, error), delay time.Duration) error {
@@ -151,6 +154,9 @@ func startCompetitive(ctx context.Context, path string, cfg hostConfig, p party,
 		return nil, nil, errors.New("Could not start competitive room " + mode + ".")
 	}
 	game.limit = dominationLimit
+	if mode == "--assault" {
+		game.limit = assaultLimit
+	}
 	if cfg.awards != nil {
 		game.awards = cfg.awards
 	}

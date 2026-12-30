@@ -913,6 +913,9 @@ class Game {
     static constexpr int lastDouble = doubleBase + DominationMatch::seats;
     const auto &doubles() const { return doubles_; }
     bool team_match() const { return domination() || assault_; }
+    int pilot_capacity() const {
+        return assault_ ? assault::MatchState::pilots : match_.active_seats();
+    }
     int local_pilot() const { return team_match() ? match_.local : 0; }
     Hero hero(int id) const { return id ? match_.roster.at(id).current.hero : rangeHero_; }
     const PilotAbility &ability(int id) const { return abilities_.at(id); }
@@ -932,6 +935,7 @@ class Game {
     bool domination() const;
     const assault::MatchState* assault_state() const { return assault_.get(); }
     friend void check_assault(bool fullRound);
+    friend void check_assault_network();
 
     bool in_capture_ring(const Player &p, int k) const;
     Vec3 home_pad(int id) const;
@@ -1158,7 +1162,7 @@ class Game {
     Loadout assaultKit_{};
     std::unique_ptr<assault::MatchState> assault_;
     void start_assault();
-    void step_assault(const Input &input, int deployment);
+    void step_assault();
     void assault_spawn(int id,Chassis type);
     void assault_devices();
     void assault_battery();

@@ -14,7 +14,7 @@ void ControlReplay::check_start_menu() {
     using Status = birch::identity::ServerStatus;
     using Card = StartMenu;
     const Status ready{Status::State::online, "127.0.0.1:38121", 2, DominationMatch::seats};
-    menu.downtownServer = menu.featuredServer = ready;
+    menu.downtownServer = menu.assaultServer = ready;
     check_profile();
     snap("start");
     tap(SDL_SCANCODE_RETURN);
@@ -67,7 +67,7 @@ void ControlReplay::check_start_menu() {
     tap(SDL_SCANCODE_RETURN);
     tick();
     expect(menu.page == Screen::queue && menu.request == PauseMenu::Request::discord &&
-               !menu.featured && menu.downtown,
+               !menu.onlineAssault && menu.downtown,
            "queue should join Domination");
     tap(SDL_SCANCODE_ESCAPE);
     tick();
@@ -449,7 +449,14 @@ void ControlReplay::check_start_menu() {
            "Uplink should launch locally without a public join request");
     menu.startMini = false;
     menu.open_start();
+    menu.accountName = "Scout";
     click(Card::assault);
+    expect(menu.onlineAssault && menu.request == PauseMenu::Request::discord && !menu.startAssault,
+           "online Assault did not request a dedicated room");
+    menu.request = PauseMenu::Request::none;
+    menu.onlineAssault = menu.downtown = false;
+    menu.open_start();
+    click(Card::localAssault);
     expect(menu.startAssault && !menu.online && menu.request == PauseMenu::Request::none,
            "local Assault launch");
     std::cout << "PASS local Olympus Assault launch" << std::endl;

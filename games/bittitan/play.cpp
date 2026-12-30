@@ -54,26 +54,9 @@ struct BasinAccounts {
     static constexpr auto helper = L"bittitan_accounts.exe";
     static constexpr auto version = BITTITAN_VERSION;
 };
-struct FeaturedAccounts : BasinAccounts {
-    static constexpr auto alternateStatus = L"featured-status";
-    static std::string_view read_alternate_map(std::string_view &status) {
-        const auto split = status.rfind(' ');
-        if (split == status.npos)
-            return {};
-        const auto name = status.substr(split + 1);
-        using Map = DominationMatch::Map;
-        const auto map = name == "olympus"    ? Map::olympus
-                         : name == "eden"     ? Map::eden
-                         : name == "downtown" ? Map::downtown
-                         : name == "basin"    ? Map::mountain
-                         : name == "fissure"  ? Map::fissure
-                                              : Map::heavenfall;
-        if (map == Map::heavenfall)
-            return {};
-        status.remove_suffix(status.size() - split);
-        return DominationMatch::map_name(map);
-    }
-    static constexpr auto alternateRoom = "eden";
+struct AssaultAccounts : BasinAccounts {
+    static constexpr auto alternateStatus = L"assault-status";
+    static constexpr auto alternateRoom = "assault";
 };
 #endif
 } // namespace
@@ -129,8 +112,9 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
     birch::identity::AccountJoin<BasinAccounts> account;
     birch::identity::AccountProcess<BasinAccounts> profileProcess;
     ProfileClient profile(profileProcess);
-    birch::identity::AccountJoin<FeaturedAccounts> featuredAccount;
+    birch::identity::AccountJoin<AssaultAccounts> assaultAccount;
     std::optional<birch::identity::ServerStatusProbe<BasinAccounts>> downtownProbe;
+    std::optional<birch::identity::ServerStatusProbe<AssaultAccounts>> assaultProbe;
 #endif
     bool signingIn{};
     std::unique_ptr<BasinHost> localHost;
@@ -156,11 +140,11 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         controls.roundFocus = 0;
 #ifdef _WIN32
         account.stop();
-        featuredAccount.stop();
+        assaultAccount.stop();
         profile.refresh();
 #endif
         signingIn = false;
-        menu.online = menu.soloMatch = menu.featured = menu.downtown = false;
+        menu.online = menu.soloMatch = menu.onlineAssault = menu.downtown = false;
         menu.preview = menu.submit = -1;
         controls.clear();
         controls.deployment = -1;
@@ -196,6 +180,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         auto &game = *activeGame;
 #if defined(_WIN32) || defined(__linux__)
 #ifdef _WIN32
+        if (menu.at_start() && !signingIn && !client) {
+            if (!assaultProbe)
+                assaultProbe.emplace();
+            menu.assaultServer = assaultProbe->poll(assault::MatchState::pilots, true, true);
+        } else
+            assaultProbe.reset();
         if (menu.page == Screen::queue && !signingIn && !client) {
             if (!downtownProbe)
                 downtownProbe.emplace();
@@ -383,31 +373,30 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 continue;
             }
             if (request == Request::discord) {
-                destination = menu.featured ? menu.featured_name() : "Domination";
+                destination = menu.onlineAssault ? "Olympus Assault" : "Domination";
                 // Finish building the map before asking for a short-lived room ticket.
-                const auto layout = menu.featured ? layout_for(menu.featured_map())
-                                                  : Arena::Layout::downtown;
+                const auto layout =
+                    menu.onlineAssault ? Arena::Layout::assaultView : Arena::Layout::downtown;
                 if (!basin || basin->layout() != layout)
                     basin = loading.finish(loading.prepare_map(layout), destination);
             }
 #ifdef _WIN32
             if (request == Request::discord) {
                 std::string error;
-                if (menu.featured ? !featuredAccount.start(birch::identity::PartyLogin::discord,
-                                                           birch::identity::configuredServer,
-                                                           menu.accountName, error, true,
-                                                           menu.presets.owner)
-                                  : !account.start(birch::identity::PartyLogin::discord,
-                                                   birch::identity::configuredServer,
-                                                   menu.accountName, error, menu.downtown,
-                                                   menu.presets.owner))
+                if (menu.onlineAssault
+                        ? !assaultAccount.start(birch::identity::PartyLogin::discord,
+                                                birch::identity::configuredServer, menu.accountName,
+                                                error, true, menu.presets.owner)
+                        : !account.start(birch::identity::PartyLogin::discord,
+                                         birch::identity::configuredServer, menu.accountName, error,
+                                         menu.downtown, menu.presets.owner))
                     throw std::runtime_error(error);
                 signingIn = true;
             }
             if (signingIn) {
                 std::string url, ticket, error;
-                if (menu.featured)
-                    featuredAccount.poll(url, ticket, error);
+                if (menu.onlineAssault)
+                    assaultAccount.poll(url, ticket, error);
                 else
                     account.poll(url, ticket, error);
                 if (error == "account-changed") {
@@ -416,10 +405,10 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     continue;
                 }
                 if (error == "session-expired") {
-                    const bool curated = menu.featured;
+                    const bool assaultRoom = menu.onlineAssault;
                     leave({});
                     profile.expire(menu);
-                    menu.join_public(curated);
+                    menu.join_public(assaultRoom);
                     continue;
                 }
                 if (!error.empty())
@@ -453,7 +442,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                     lastSnapshot = now;
                 // An admission can straddle rotation. Discard the staged map and
                 // re-evaluate the newest map without spending another sign-in ticket.
-                while (client->ready() && basin->layout() != layout_for(client->view.match().map)) {
+                while (client->ready() && !menu.onlineAssault &&
+                       basin->layout() != layout_for(client->view.match().map)) {
                     const auto map = client->view.match().map;
                     const auto round = client->view.match().round;
                     if (!upcoming.valid() || preparedMap != map || preparedRound != round)
@@ -484,6 +474,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                         continue;
                     }
                     menu.online = !localHost;
+                    if (menu.onlineAssault)
+                        menu.submit = menu.presets.slots[menu.presets.selected].kit.packed();
                     menu.soloMatch = bool(localHost);
                     controls.clear();
                     if ((menu.downtown || menu.soloMatch) && !in_round_panel(client->view) &&

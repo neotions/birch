@@ -113,6 +113,10 @@ func TestPinnedLocalHealth(t *testing.T) {
 	ready := "READY " + gameExecutable + " " + gameVersion
 	check("gateway-status", ready, true)
 	check("domination-status", "OFFLINE "+p.address.String(), false)
+	check("assault-status", "OFFLINE "+p.address.String(), false)
+	rooms.Set(matchmaking.Assault, &accountHost{config: cfg, online: func() int32 { return 3 }})
+	check("assault-status", "ONLINE "+p.address.String()+" 3 12", true)
+	check("domination-status", "OFFLINE "+p.address.String(), false)
 	rooms.Set(matchmaking.Featured, &accountHost{config: cfg, online: func() int32 { return 2 }})
 	check("featured-status", "ONLINE "+p.address.String()+" 2 32 olympus", true)
 	check("gateway-status", ready, true)
@@ -298,8 +302,8 @@ func verifyGatewayRestart(t *testing.T, featured string) {
 			}
 		}
 		settings := serverConfig{Address: p.address.String(), ClientID: defaultDiscordID, Fingerprint: rawURL.EncodeToString(pin[:])}
-		timeout := time.Now().Add(15 * time.Second)
-		statuses := []string{"domination-status"}
+		timeout := time.Now().Add(45 * time.Second)
+		statuses := []string{"domination-status", "assault-status"}
 		if featured != "" {
 			statuses = append(statuses, "featured-status")
 		}
@@ -351,6 +355,7 @@ func verifyGatewayRestart(t *testing.T, featured string) {
 		t.Fatal("initial class not saved")
 	}
 	grant := ticket("DOM")
+	ticket("ASSAULT")
 	if featured != "" {
 		ticket("EDEN")
 	}
@@ -381,6 +386,7 @@ func verifyGatewayRestart(t *testing.T, featured string) {
 		t.Fatal("old tunnel survived gateway restart", err)
 	}
 	ticket("DOM")
+	ticket("ASSAULT")
 	if featured != "" {
 		ticket("EDEN")
 	}

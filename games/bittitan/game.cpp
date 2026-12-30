@@ -3945,8 +3945,18 @@ void Game::move_player(const Input &input) {
         crush(true);
 }
 void Game::step(const Input &input, int deployment) {
-    if (assault_)
-        return step_assault(input, deployment);
+    if (assault_) {
+        if (phase_ != Phase::active && input.restart) {
+            assault_.reset();
+            restart(Chassis::pilot);
+            return;
+        }
+        auto &local = squad_.at(match_.local);
+        local.input = input;
+        local.deployment = input.callDrop ? deployment : -1;
+        local.idle = 0;
+        return step_assault();
+    }
     sounds_ = {};
     if (campaign_shot()) {
         auto &flight = shift_;
@@ -4624,6 +4634,8 @@ void Game::step_firing_range() {
 }
 
 void Game::step_basin() {
+    if (assault_)
+        return step_assault();
     if (domination()) {
         step_domination();
         return;

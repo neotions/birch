@@ -32,6 +32,8 @@ func Decode(line string) (Destination, matchmaking.Room, string) {
 		if line == "STATUS" {
 			return Game, matchmaking.Domination, line
 		}
+	case "ASSAULT":
+		return Game, matchmaking.Assault, request
 	case "DOM":
 		return Game, matchmaking.Domination, request
 	case "EDEN":

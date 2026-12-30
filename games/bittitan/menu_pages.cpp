@@ -248,7 +248,7 @@ void StartMenu::draw_account(DrawList &ui, Box b, std::string_view label, std::s
 
 void PauseMenu::draw_login(DrawList &ui, const birch::Renderer &r) const {
     const StartMenu layout(r, wheel);
-    layout.background(ui, wheel.artwork(Match::map_name(featured_map())));
+    layout.background(ui, wheel.artwork("Olympus"));
     const float s = layout.s;
     constexpr auto white = StartMenu::white, dark = StartMenu::dark;
     auto text = [&](float x, float y, std::string_view value, float size, birch::Color color) {
@@ -266,7 +266,7 @@ void PauseMenu::draw_login(DrawList &ui, const birch::Renderer &r) const {
                                                             : "Sign in with Discord",
          3.45F, white);
     if (joinAfterLogin)
-        text(0, 201, *joinAfterLogin ? "Join " + featured_name() : "Join Domination", 1.8F, white);
+        text(0, 201, *joinAfterLogin ? "Join Olympus Assault" : "Join Domination", 1.8F, white);
     if (editing_pilot()) {
         text(0, 235, "PILOT NAME", 1.8F, white);
         box({0, 263, 472, 56}, {.18F, .18F, .18F, 1});
@@ -342,7 +342,8 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
 
     const auto &match = game.match();
     const bool inMatch = match_menu();
-    const auto name = (online || soloMatch) ? match.mode_name() : "Paused"sv;
+    const auto name = onlineAssault ? "Olympus Assault"sv
+                      : (online || soloMatch) ? match.mode_name() : "Paused"sv;
     const auto action = [&](int i) {
         if (practice_row(i))
             return "Change hero"sv;
@@ -359,9 +360,9 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
             return solo_rows()[i].label;
         if (i == 2 && inMatch)
             return "Edit loadout"sv;
-        if (inMatch && i == 3)
+        if (team_switch_row() && i == 3)
             return match.opposite_seat(match.local) ? "Switch team"sv : "Switch team (full)"sv;
-        if (inMatch && i > 3)
+        if (team_switch_row() && i > 3)
             --i;
         if (soloMatch && i == 3)
             return "Return to title"sv;
@@ -370,13 +371,14 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     const auto location = inMatch ? Match::map_name(match.map) : current_location(game);
     const auto context = soloMatch         ? "Solo   /   4 vs 4"sv
                          : !online         ? "Solo"sv
+                         : onlineAssault   ? "Multiplayer   /   6 vs 6"sv
                          : !downtown       ? "Multiplayer"sv
                          : match.station() ? "Multiplayer   /   8 vs 8"sv
                                            : "Multiplayer   /   16 vs 16"sv;
     sheet.begin(ui, name, location.empty() ? "Current run"sv : location, context);
     for (int i = 0; i < count; ++i)
         row(i, action(i), i == 0 ? cancel : i == 1 && !keys.pad ? "K"sv : ""sv);
-    if (inMatch) {
+    if (inMatch && !onlineAssault) {
         for (int side = 0; side < 2; ++side) {
             const auto faction =
                 (match.station() || match.map == Match::Map::olympus || match.mini_deathmatch())
@@ -406,7 +408,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
         feedback();
     else if (focus == count - 1)
         note(354, "Quit Bit Titans and return to the desktop.");
-    else if (inMatch && focus == 3) {
+    else if (team_switch_row() && focus == 3) {
         const auto destination =
             (match.station() || match.map == Match::Map::olympus || match.mini_deathmatch())
                 ? (Match::team(match.local) ? "Earth" : "Mars")
@@ -414,9 +416,9 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
         note(354, match.opposite_seat(match.local)
                       ? std::string("Redeploy on the ") + destination + " team."
                       : std::string(destination) + " team is full.");
-    } else if (online && focus == 3 + int(inMatch))
+    } else if (online && focus == 3 + int(team_switch_row()))
         note(354, "Disconnect from this session.");
-    else if (soloMatch && focus == 3 + int(inMatch))
+    else if (soloMatch && focus == 3 + int(team_switch_row()))
         note(354, "End this match and return to the title screen.");
     else if (!online)
         note(354, BIRCH_HUD_VERSION);

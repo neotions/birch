@@ -27,6 +27,14 @@ import (
 const loopback = "127.0.0.1"
 const playerLimit = 5
 const dominationLimit = 32
+const assaultLimit = 12
+
+func roomLimit(which matchmaking.Room) int {
+	if which == matchmaking.Assault {
+		return assaultLimit
+	}
+	return dominationLimit
+}
 
 type hostConfig struct {
 	awards                 *accounts.Service
@@ -127,7 +135,7 @@ func (h *accountHost) handle(ctx context.Context, conn net.Conn) {
 				return
 			}
 			first = request
-			limit = dominationLimit
+			limit = roomLimit(which)
 		default:
 			return
 		}

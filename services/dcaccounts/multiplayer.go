@@ -110,6 +110,9 @@ func queryStatusFor(ctx context.Context, cfg serverConfig, dir, client string, r
 	if featured {
 		request = "EDEN STATUS\n"
 		limit = dominationLimit
+	} else if room == "assault-status" && !persistentCharacters {
+		request = "ASSAULT STATUS\n"
+		limit = assaultLimit
 	} else if room == "domination-status" && !persistentCharacters {
 		request = "DOM STATUS\n"
 		limit = dominationLimit

@@ -66,9 +66,6 @@ class PauseMenu {
     StartMenu::Wheel wheel;
     static constexpr std::array<std::string_view, 5> onlineLabels{
         "Resume", "Settings", "Change deployment", "Leave world", "Quit Bit Titans"};
-    static constexpr std::array startingMaps{
-        DominationMatch::Map::downtown, DominationMatch::Map::mountain, DominationMatch::Map::eden,
-        DominationMatch::Map::fissure, DominationMatch::Map::olympus};
     bool actionFocus{};
     void draw_pages(birch::DrawList &ui, const birch::Renderer &r, const Game &game,
                     const Prompts &keys) const;
@@ -334,8 +331,8 @@ class PauseMenu {
     void draw_queue(birch::DrawList &ui, const birch::Renderer &r,
                     std::string_view status = {}) const;
     std::optional<bool> joinAfterLogin;
-    void join_public(bool curated) {
-        const auto &state = curated ? featuredServer : downtownServer;
+    void join_public(bool assaultRoom) {
+        const auto &state = assaultRoom ? assaultServer : downtownServer;
         message.clear();
         if (state.state == birch::identity::ServerStatus::State::checking)
             feedback("Checking the server. Try again in a moment.");
@@ -349,9 +346,9 @@ class PauseMenu {
         else if (accountName.empty()) {
             sign_in();
             if (profileStep == ProfileStep::discord)
-                joinAfterLogin = curated;
+                joinAfterLogin = assaultRoom;
         } else {
-            featured = curated;
+            onlineAssault = assaultRoom;
             downtown = true;
             if (page == Screen::queue)
                 queue.started = SDL_GetTicks();
@@ -361,10 +358,10 @@ class PauseMenu {
     void resume_join() {
         if (!joinAfterLogin || profile_busy())
             return;
-        const bool curated = *joinAfterLogin;
+        const bool assaultRoom = *joinAfterLogin;
         joinAfterLogin.reset();
         if (!accountName.empty())
-            join_public(curated);
+            join_public(assaultRoom);
     }
     void draw_login(birch::DrawList &ui, const birch::Renderer &r) const;
     std::array<Preset, 5> guestClasses{};
@@ -412,7 +409,7 @@ class PauseMenu {
     }
     void exit_event(const SDL_Event &e, const birch::Renderer &r);
     void draw_exit(birch::DrawList &ui, const birch::Renderer &r, bool lobby, bool pad) const;
-    bool downtown{}, featured{}, locked{};
+    bool downtown{}, onlineAssault{}, locked{};
     int preview{-1}, submit{-1}, titanPoints{};
     int spawnChoice{-1};
     bool switchTeam{};
@@ -430,25 +427,20 @@ class PauseMenu {
     bool match_menu() const {
         return (online && downtown) || soloMatch;
     }
+    bool team_switch_row() const {
+        return match_menu() && !onlineAssault;
+    }
     bool grenade_row(int index) const {
         return page == Screen::pause && !at_start() && !match_menu() &&
                index == row_count() - 2;
     }
     LoadoutMenu loadout;
-    birch::identity::ServerStatus downtownServer, featuredServer;
+    birch::identity::ServerStatus downtownServer, assaultServer;
     static constexpr auto vehicles = TitanClass::vehicles;
     int cancelTitan = int(vehicles.size());
     bool quit{}, startTraining{}, startRange{}, online{};
-    bool startAssault{}, startOlympus{}, startRoam{}, startMini{}, soloMatch{}, inStandalone{}, startCampaign{};
-    DominationMatch::Map featured_map() const {
-        for (auto map : startingMaps)
-            if (DominationMatch::map_name(map) == featuredServer.map)
-                return map;
-        return DominationMatch::Map::olympus;
-    }
-    std::string featured_name() const {
-        return std::string(DominationMatch::map_name(featured_map())) + " 24/7";
-    }
+    bool startAssault{}, startOlympus{}, startRoam{}, startMini{}, soloMatch{}, inStandalone{},
+        startCampaign{};
     std::string draft;
     void feedback(std::string text) {
         message = std::move(text);
@@ -477,7 +469,7 @@ class PauseMenu {
             return cancelTitan + 1;
         if (at_start())
             return static_cast<int>(StartMenu::rows.size());
-        return (online || soloMatch) ? static_cast<int>(onlineLabels.size()) + 1
+        return (online || soloMatch) ? static_cast<int>(onlineLabels.size()) + int(!onlineAssault)
                                      : static_cast<int>(solo_rows().size()) + 1;
     }
     void open(Screen screen) {
@@ -871,7 +863,7 @@ class PauseMenu {
                 edit_loadout(match);
             else if (focus == 2)
                 open(Screen::deploy);
-            else if (inMatch && focus == 3) {
+            else if (team_switch_row() && focus == 3) {
                 if (!match.live() || !match.roster[match.local].ready)
                     feedback("Choose a loadout before switching teams.");
                 else if (!match.opposite_seat(match.local))
@@ -881,7 +873,7 @@ class PauseMenu {
                     if (soloMatch)
                         open(Screen::play);
                 }
-            } else if (focus == 3 + int(inMatch))
+            } else if (focus == 3 + int(team_switch_row()))
                 ask_leave();
             else
                 ask_exit(Exit::quit);
@@ -930,6 +922,9 @@ class PauseMenu {
                 open(Screen::queue);
                 focus = MapQueue::play;
                 break;
+            case SoloAction::onlineAssault:
+                join_public(true);
+                break;
             case SoloAction::assault:
                 startAssault = true;
                 open(Screen::play);
@@ -973,13 +968,12 @@ class PauseMenu {
             return;
         }
         if (at_start()) {
-            StartMenu(r, wheel).draw(ui, focus, message, DominationMatch::map_name(featured_map()),
-                                     accountName, accountAvatar);
+            StartMenu(r, wheel).draw(ui, focus, message, "Olympus", accountName, accountAvatar);
             return;
         }
         ui.text_style = birch::DrawList::TextStyle::nunito;
         if (starting && (page == Screen::classes || page == Screen::loadout)) {
-            ui.backdrop = wheel.artwork(DominationMatch::map_name(featured_map()));
+            ui.backdrop = wheel.artwork("Olympus");
             ui.blurRegions.push_back({0, 0, float(r.width()), float(r.height()), 0});
         }
         if (page == Screen::loadout) {

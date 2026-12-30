@@ -92,11 +92,11 @@ void ControlReplay::check_profile() {
     sent("NAME Scout");
     respond(state("Scout"));
     menu.resume_join();
-    expect(menu.accountName == "Scout" && menu.featured &&
+    expect(menu.accountName == "Scout" && menu.onlineAssault &&
                menu.request == PauseMenu::Request::discord && !menu.joinAfterLogin,
-           "new pilot did not resume featured room");
+           "new pilot did not resume Assault room");
     menu.request = {};
-    menu.featured = menu.downtown = false;
+    menu.onlineAssault = menu.downtown = false;
     menu.open(Screen::career);
     tap(SDL_SCANCODE_RETURN);
     tick();

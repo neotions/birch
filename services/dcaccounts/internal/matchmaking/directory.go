@@ -1,4 +1,4 @@
-// Package matchmaking selects among the two compatible Bit Titans rooms.
+// Package matchmaking selects among the registered Bit Titans rooms.
 // Every registration denotes one running native instance. A replacement has
 // new tickets, grants, sessions and groups, even if it reuses a loopback port.
 package matchmaking
@@ -13,6 +13,7 @@ type Room uint8
 const (
 	Domination Room = iota
 	Featured
+	Assault
 	roomCount
 )
 

@@ -8,6 +8,7 @@ grep -Eq '^BIRCH_SCOPE:STRING=(bt|active)$' "$build/CMakeCache.txt" || {
 cmake --build "$build" --parallel 4 --target bittitan_host
 export BITTITAN_TEST_NATIVE_HOST="$build/bittitan_host"
 version=$("$BITTITAN_TEST_NATIVE_HOST" --version)
+"$BITTITAN_TEST_NATIVE_HOST" --assault-network-check
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
 (cd services/dcaccounts && go test -mod=vendor -tags bittitan -count=1 "-ldflags=-X main.gameVersion=$version" ./...)
 cmake --install "$build" --component BitTitanHost --prefix "$build/image"
@@ -25,9 +26,11 @@ docker run --rm --network none --tmpfs /data:uid=10001,gid=10001,mode=0700 \
   ./bittitan_accounts setup --address 127.0.0.1:38121 --profile-dir /data/private --config "$config"
   ./bittitan_accounts server --headless --profile-dir /data/private --config "$config" &
   pid=$!
-  for i in {1..30}; do
+  for i in {1..60}; do
     kill -0 "$pid"
-    if ./bittitan_accounts gateway-status --local --config "$config"; then exit 0; fi
+    if ./bittitan_accounts gateway-status --local --config "$config" &&
+       ./bittitan_accounts domination-status --local --config "$config" &&
+       ./bittitan_accounts assault-status --local --config "$config"; then exit 0; fi
     sleep 1
   done
   exit 1'

@@ -42,6 +42,7 @@ class Arena {
         range,
         olympus,
         assault,
+        assaultView,
         olympusMatch,
         olympusHost,
         uplink,
@@ -133,7 +134,9 @@ class Arena {
     bool superflat() const noexcept {
         return layout_ == Layout::superflat;
     }
-    bool assault() const { return layout_ == Layout::assault; }
+    bool assault() const {
+        return layout_ == Layout::assault || layout_ == Layout::assaultView;
+    }
     bool olympus() const noexcept {
         return layout_ == Layout::olympus || layout_ == Layout::olympusMatch ||
                layout_ == Layout::olympusHost;

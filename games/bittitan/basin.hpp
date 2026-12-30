@@ -11,6 +11,7 @@
 namespace bittitan {
 #if defined(_WIN32) || defined(__linux__)
 void check_domination(bool capacityOnly);
+void check_assault_network();
 void check_eden();
 void check_transports();
 void check_fissure();
@@ -27,6 +28,8 @@ class BasinHost {
     // The dedicated child has no LAN invite. Only its parent issues tickets.
     using ConnectionObserver = std::function<void(const birch::net::ConnectionObservation &,
                                                   const SquadMember *, std::uint32_t)>;
+    struct AssaultRoom {};
+    explicit BasinHost(AssaultRoom, ConnectionObserver observe = {});
     explicit BasinHost(HarborTime time = HarborTime::day, ConnectionObserver observe = {},
                        bool domination = false, std::optional<DominationMatch::Map> startMap = {},
                        bool featured = false);
@@ -61,9 +64,12 @@ class BasinHost {
     }
 
   private:
+    enum class Mode { roam, domination, assault };
     BasinHost(std::string_view address, std::uint16_t port, bool dedicated, HarborTime time,
-              ConnectionObserver observe, bool domination, DominationMatch::Map startMap,
-              bool featured);
+              ConnectionObserver observe, Mode mode, DominationMatch::Map startMap = {},
+              bool featured = false);
+    friend void check_assault_network();
+    void reset_assault_room();
     birch::net::AdmitOutcome admit(std::uint64_t token, std::string name);
     void input(birch::net::SessionId id, std::uint32_t sequence, std::span<const std::byte> bytes);
     birch::net::GameSnapshotWire snapshot(birch::net::SessionId id);

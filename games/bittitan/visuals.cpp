@@ -3433,6 +3433,8 @@ void result(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
     centered(d, w * .5F, y + 20, g.assault_state() ? (won ? "Victory" : "Defeat") : won ? "Relay secured" : "Deployment lost", 3.7F);
     centered(d, w * .5F, y + 66, std::to_string(g.kills()) + " kills     " + elapsed(g.tick()), 2.F,
              muted);
+    if (g.assault_state() && g.match().online)
+        return;
     centered(d, w * .5F, y + 102,
              (g.mission().olympus()||g.assault_state()) ? keys.reload + "   Restart"
                                    : keys.reload + (g.basin() ? "   Redeploy     " : "   Restart     ") +

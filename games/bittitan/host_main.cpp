@@ -128,7 +128,8 @@ void report_pilots(const bittitan::Game &world) {
 
 // Poll anonymous pipes without ever waiting for a partially written request.
 // An orphaned child exits as soon as its parent's input pipe closes.
-int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool playlist) {
+int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool playlist,
+          bool assaultRoom) {
 #ifdef _WIN32
     const auto input = GetStdHandle(STD_INPUT_HANDLE);
     if (GetFileType(input) != FILE_TYPE_PIPE ||
@@ -138,7 +139,11 @@ int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool 
         !nonblocking_pipe(STDOUT_FILENO))
 #endif
         throw std::runtime_error(launchHint);
-    BasinHost host(bittitan::HarborTime::day, runtime ? report_peer : nullptr, true, map, playlist);
+    auto observer = runtime ? report_peer : nullptr;
+    auto room = assaultRoom ? std::make_unique<BasinHost>(BasinHost::AssaultRoom{}, observer)
+                            : std::make_unique<BasinHost>(bittitan::HarborTime::day, observer, true,
+                                                          map, playlist);
+    auto &host = *room;
     // Bind reward sequences to the room process, independent of the Go pipe reader.
     std::random_device random;
     std::uniform_int_distribution<unsigned> hexDigit(0, 15);
@@ -216,8 +221,9 @@ int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool 
             reported = results;
         }
 #ifdef __linux__
-        if (const auto advice = advisor.poll(host.world().match(), host.online() > 0))
-            host.suggest_objectives(*advice);
+        if (!assaultRoom)
+            if (const auto advice = advisor.poll(host.world().match(), host.online() > 0))
+                host.suggest_objectives(*advice);
 #endif
         if (online != host.online()) {
             online = host.online();
@@ -243,6 +249,10 @@ int serve(bool runtime, std::optional<bittitan::DominationMatch::Map> map, bool 
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--assault-network-check") {
+            bittitan::check_assault_network();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--turn-check") {
             BasinHost::check_turns();
             return 0;
@@ -280,7 +290,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc >= 2 && std::string_view(argv[1]) == "--account-pipe") {
-            bool runtime = false, domination = false, playlist = false;
+            bool runtime = false, domination = false, playlist = false, assaultRoom = false;
             using Map = bittitan::DominationMatch::Map;
             std::optional<Map> map;
             for (int i = 2; i < argc; ++i) {
@@ -302,12 +312,14 @@ int main(int argc, char **argv) {
                     playlist = domination = true;
                 } else if (option == "--domination")
                     domination = true;
+                else if (option == "--assault")
+                    assaultRoom = true;
                 else if (option == "--runtime-stats")
                     runtime = true;
                 else
                     return 2;
             }
-            return domination ? serve(runtime, map, playlist) : 2;
+            return domination != assaultRoom ? serve(runtime, map, playlist, assaultRoom) : 2;
         }
         std::cerr << launchHint << '\n';
         return 2;

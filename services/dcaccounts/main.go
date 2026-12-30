@@ -75,7 +75,7 @@ func (p *party) requestCredentials(ctx context.Context, mode, name string, open 
 	login := mode == "profile" && !persistentCharacters && p.key == "server" && choose != nil
 	prefix := ""
 	var expected string
-	if (mode == "domination" || mode == "eden") && !persistentCharacters && p.key == "server" {
+	if (mode == "domination" || mode == "eden" || mode == "assault") && !persistentCharacters && p.key == "server" {
 		// The menu may outlive a different process changing the saved login.
 		// Send only the expected numeric owner to the pinned server.
 		pilot, owner, tagged := strings.Cut(name, " ")
@@ -85,7 +85,9 @@ func (p *party) requestCredentials(ctx context.Context, mode, name string, open 
 		}
 		name, expected = pilot, id
 		prefix = "DOM "
-		if mode == "eden" {
+		if mode == "assault" {
+			prefix = "ASSAULT "
+		} else if mode == "eden" {
 			prefix = "EDEN "
 		}
 		mode = "discord"
@@ -272,9 +274,11 @@ func runJoin(ctx context.Context, input io.Reader, output io.Writer) error {
 	uri, name, _ := strings.Cut(rest, " ")
 	prefix := ""
 	room := uri
-	if (uri == "domination" || uri == "eden") && !persistentCharacters {
+	if (uri == "domination" || uri == "eden" || uri == "assault") && !persistentCharacters {
 		prefix = "DOM "
-		if uri == "eden" {
+		if uri == "assault" {
+			prefix = "ASSAULT "
+		} else if uri == "eden" {
 			prefix = "EDEN "
 		}
 		uri = "server"
@@ -348,7 +352,7 @@ func main() {
 		fmt.Println(gameVersion)
 		return
 	}
-	if len(args) > 0 && (args[0] == "status" || !persistentCharacters && (args[0] == "domination-status" || args[0] == "eden-status" || args[0] == "featured-status" || args[0] == "gateway-status")) {
+	if len(args) > 0 && (args[0] == "status" || !persistentCharacters && (args[0] == "domination-status" || args[0] == "assault-status" || args[0] == "eden-status" || args[0] == "featured-status" || args[0] == "gateway-status")) {
 		result, healthy := statusCommand(ctx, args)
 		fmt.Println(result)
 		// Preserve the native client's text-only error handling. Probes used
@@ -378,7 +382,7 @@ func main() {
 		fmt.Println(gameExecutable + "_accounts setup [--address HOST:PORT] [--profile-dir DIR] [--config FILE]")
 		fmt.Println(gameExecutable + "_accounts server [--headless | --headed] [--log] [--trace] [--profile-dir DIR] [--config FILE]")
 		if !persistentCharacters {
-			fmt.Println("bittitan_accounts gateway-status | domination-status | featured-status [VERSION] [--local] [--config FILE]")
+			fmt.Println("bittitan_accounts gateway-status | domination-status | assault-status | featured-status [VERSION] [--local] [--config FILE]")
 			fmt.Println("Use server --featured olympus|eden|downtown|basin|fissure for 24/7. Disabled by default.")
 		}
 		fmt.Println(gameExecutable + "_accounts monitor [--profile-dir DIR | --follow FILE] [--once] [--plain]")

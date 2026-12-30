@@ -11,6 +11,7 @@ enum class SoloAction {
     roam,
     miniDeathmatch,
     onlineDomination,
+    onlineAssault,
     range,
     assault,
     campaign,
@@ -50,15 +51,30 @@ struct StartMenu {
         float left{}, width{};
     };
     // The same item IDs drive drawing, hit testing, focus and keyboard order.
-    enum Item { domination, roam, gauntlet, range, assault, settings, quit, home, level,
-                classes, signIn, campaign, miniDeathmatch, itemCount };
+    enum Item {
+        domination,
+        roam,
+        gauntlet,
+        range,
+        assault,
+        settings,
+        quit,
+        home,
+        level,
+        classes,
+        signIn,
+        campaign,
+        miniDeathmatch,
+        localAssault,
+        itemCount
+    };
     static constexpr std::array<Row, itemCount> rows{
         {{SoloAction::onlineDomination, "Domination", "MULTIPLAYER", "16 vs 16", "Downtown"},
          {SoloAction::roam, "Roam", "SOLO", "Superflat", "Roam"},
          {SoloAction::gauntlet, "Pilot's Gauntlet", "TRAINING", "Movement course",
           "Pilot's Gauntlet"},
          {SoloAction::range, "Firing Range", "TRAINING", "Weapon practice", "Firing Range"},
-         {SoloAction::assault, "Olympus Assault", "LOCAL", "6 vs 6  /  Bots", "Olympus"},
+         {SoloAction::onlineAssault, "Olympus Assault", "MULTIPLAYER", "6 vs 6", "Olympus"},
          {SoloAction::settings, "Settings", {}, {}, {}, 593, 120},
          {SoloAction::quit, "Quit", {}, {}, {}, 900, 92},
          {SoloAction::home, "Play", {}, {}, {}, 245, 88},
@@ -67,8 +83,11 @@ struct StartMenu {
          {SoloAction::signIn, "Sign in with Discord", {}, {}, {}, 733, 259},
          {SoloAction::campaign, "Second Shift", "CAMPAIGN", "Olympus  /  F board  /  Space jump",
           "Olympus"},
-         {SoloAction::miniDeathmatch, "Death Match Mini", "SOLO", "Uplink  /  4 vs 4 bots", "Uplink"}}};
-    static constexpr int groups[][3] = {{domination, assault, -1}, {roam, miniDeathmatch, -1},
+         {SoloAction::miniDeathmatch, "Death Match Mini", "SOLO", "Uplink  /  4 vs 4 bots",
+          "Uplink"},
+         {SoloAction::assault, "Olympus Assault", "SOLO", "6 vs 6  /  Bots", "Olympus"}}};
+    static constexpr int groups[][3] = {{domination, assault, -1},
+                                        {roam, miniDeathmatch, localAssault},
                                         {gauntlet, range, campaign}};
     static constexpr int count = int(std::size(groups));
     static int columns(int group) {
@@ -198,8 +217,8 @@ struct StartMenu {
     }
     static int navigate(int current, SDL_Scancode key, bool shift) {
         constexpr std::array<int, itemCount> order{
-            home,         level, classes,        settings, signIn, domination, assault,
-            roam,         miniDeathmatch,        gauntlet, range,  campaign,   quit};
+            home, level,          classes,      settings, signIn, domination, assault,
+            roam, miniDeathmatch, localAssault, gauntlet, range,  campaign,   quit};
         const int n = int(order.size());
         const int pos = int(std::ranges::find(order, current) - order.begin());
         if (pos == n)

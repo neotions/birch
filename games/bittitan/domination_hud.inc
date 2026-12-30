@@ -553,7 +553,7 @@ void team_scoreboard(DrawList &d, float w, float h, const Game &g) {
         caption(d, x, h * .5F - 148, t == team ? "ALLIES" : "ENEMIES", 1.75F, team_color(m, t));
         caption(d, x + 195, h * .5F - 148,
                 m.deathmatch ? "K          D" : "K          D          CAP", 1.45F, muted);
-        const int rows = g.assault_state() ? 12 : m.active_seats() / 2;
+        const int rows = g.pilot_capacity() / 2;
         const float rowHeight = std::min(24.F, 288.F / rows);
         for (int row = 0; row < rows; ++row) {
             const int id = row * 2 + t + 1;
