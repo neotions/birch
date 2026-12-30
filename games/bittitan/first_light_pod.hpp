@@ -16,7 +16,7 @@ struct DropPod {
     Vec3 position, direction, right, up;
     float time;
 
-    explicit DropPod(int reel) : time((reel - ignition) / 60.F) {
+    explicit DropPod(int reel) : time(float(reel - ignition) / 60.F) {
         constexpr float burn = .8F, speed = 115, start = 2, duration = 1.05F;
         const float t = std::max(time, 0.F);
         const float run = speed * (t < burn ? .5F * t * t / burn : t - .5F * burn);

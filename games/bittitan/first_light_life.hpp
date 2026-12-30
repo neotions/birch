@@ -24,7 +24,7 @@ struct StationLife {
     };
     static Pose car(float trainX, int strike) {
         // The bogies clear the platform before the leading end bites into the street.
-        const float t = std::clamp((strike - 30) / 90.F, 0.F, 1.F);
+        const float t = std::clamp(float(strike - 30) / 90.F, 0.F, 1.F);
         return {{std::lerp(trainX, -24.F, t), 10 + t * (22 - 26.85F * t), 52 - 22 * t * (2 - t)},
                 .523598776F * t * t * t};
     }
@@ -71,13 +71,13 @@ struct StationLife {
             passengers.destroy(p.id);
             p = {};
             p.serial = i;
-            p.lane = ((i * 17) % 23 - 11) / 11.F;
-            p.gait = i * 1.3F;
+            p.lane = float((i * 17) % 23 - 11) / 11.F;
+            p.gait = float(i) * 1.3F;
             p.returning = i % 2 == 0;
-            p.yaw = (i % 9) * .71F;
+            p.yaw = float(i % 9) * .71F;
             if (i < 8) {
                 p.route = Route::cabin;
-                p.feet = {88 + (i % 2 ? -1 : 1) * (3.28F + (i / 4) * 2.76F), 10,
+                p.feet = {88 + (i % 2 ? -1 : 1) * (3.28F + float(i / 4) * 2.76F), 10,
                           52 + (i % 4 < 2 ? 1 : -1) * 1.42F};
                 p.yaw = i % 4 < 2 ? 0.F : 3.14159F;
                 p.seat = 1;
@@ -86,17 +86,17 @@ struct StationLife {
                 p.marshal = i == 8;
                 p.medic = i == 9 || i == 10;
                 p.feet = p.marshal ? Vec3{-2.4F, 10, 46.5F}
-                                   : Vec3{(i * 47 % 59) - 26.F, 10, 43 + p.lane * 5.3F};
+                                   : Vec3{float(i * 47 % 59) - 26.F, 10, 43 + p.lane * 5.3F};
                 p.wait = i * 37 % 425;
                 if (p.marshal)
                     p.yaw = 3.14159F;
             } else if (i < 78) {
                 p.route = Route::bridge;
-                p.feet = {p.bridge_lane(), 10, 33.F - (i - 48) * 1.53F};
+                p.feet = {p.bridge_lane(), 10, 33.F - float(i - 48) * 1.53F};
                 p.medic = i == 71;
             } else {
                 p.route = Route::freight;
-                p.feet = {1.6F + (i - 78) * 2.1F, 0, -54 + p.lane * 3.5F};
+                p.feet = {1.6F + float(i - 78) * 2.1F, 0, -54 + p.lane * 3.5F};
                 p.medic = i == 86 || i == 103;
             }
             p.goal = p.feet;
@@ -116,15 +116,15 @@ struct StationLife {
             c.update(delivery::lanes[i], strike >= 30);
             passengers.setPosition(c.id, c.position);
         }
-        shortCircuit = std::clamp(std::min((strike - 36) / 36.F, (720 - strike) / 60.F), 0.F, 1.F);
+        shortCircuit = std::clamp(std::min(float(strike - 36) / 36.F, float(720 - strike) / 60.F), 0.F, 1.F);
         for (auto &p : people) {
             if (p.safe)
                 continue;
             if (p.route == Route::cabin) {
-                const float x = (p.serial % 2 ? -1.F : 1.F) * (3.28F + (p.serial / 4) * 2.76F);
+                const float x = (p.serial % 2 ? -1.F : 1.F) * (3.28F + float(p.serial / 4) * 2.76F);
                 const float side = p.serial % 4 < 2 ? 1.F : -1.F;
                 const int depart = 354 + 13 * (p.serial / 2);
-                p.seat = std::clamp((depart - tick) / 28.F, 0.F, 1.F);
+                p.seat = std::clamp(float(depart - tick) / 28.F, 0.F, 1.F);
                 if (tick <= depart) {
                     p.feet = {trainX + x, 10, 52 + side * 1.42F};
                     passengers.setPosition(p.id, p.feet);
@@ -180,7 +180,7 @@ struct StationLife {
 
     float choose_route(Visitor &p, int tick, float trainX, bool panic) const {
         const float lane = p.lane;
-        const float speed = (panic ? 4.8F : 1.48F) * (.84F + (p.serial * 7 % 19) * .018F);
+        const float speed = (panic ? 4.8F : 1.48F) * (.84F + float(p.serial * 7 % 19) * .018F);
         const auto at = p.feet;
         if (p.route == Route::cabin) {
             const float side = p.serial % 2 ? -1.F : 1.F;
@@ -189,7 +189,7 @@ struct StationLife {
             const int pair = p.serial / 2;
             const int waiting = std::max(0, pair - std::max(0, tick - 517) / 17);
             const bool open = tick >= 517 && !waiting && std::abs(at.x - trainX) < 1.45F;
-            p.goal = {trainX + side * (1.23F + .87F * waiting), 10, open ? 47.F : 51.95F};
+            p.goal = {trainX + side * (1.23F + .87F * float(waiting)), 10, open ? 47.F : 51.95F};
             return open ? 3.3F : 2.6F;
         }
         if (!panic) {

@@ -43,13 +43,13 @@ struct Courier {
             const float t = std::clamp(x, 0.F, 1.F);
             return t * t * (3 - 2 * t);
         };
-        const float p = elapsed / float(lane.leg);
+        const float p = float(elapsed) / float(lane.leg);
         rpm = ease((p - .03F) * 20.F) * ease((1.F - p) * 20.F);
         rotor = std::fmod(rotor + rpm * .91F, 6.2831853F);
         const float lift = ease((p - .08F) / .12F) * ease((1.F - p) / .12F);
         const float u = ease((p - .17F) / .75F);
         const float dir = outbound == (lane.drop > lane.pickup) ? 1.F : -1.F;
-        const float bob = .075F * std::sin(phase * .077F) * lift;
+        const float bob = .075F * std::sin(float(phase) * .077F) * lift;
         tilt = -dir * .136F * std::sin(u * 6.2831853F) * lift;
         position = {std::lerp(lane.pickup, lane.drop, outbound ? u : 1 - u),
                     std::lerp(lane.y + belly, lane.cruise, lift) + bob, lane.z};

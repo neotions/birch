@@ -43,7 +43,7 @@ struct FirstLight {
         int sealing{};
         bool departed{};
         static float berth_x(size_t i) {
-            return -111.68F - 9.F * (3 - int(i / 2));
+            return -111.68F - 9.F * float(3 - int(i / 2));
         }
         static float side(size_t i) {
             return i % 2 ? 1.F : -1.F;
@@ -60,7 +60,7 @@ struct FirstLight {
     explicit FirstLight(birch::PhysicsWorld &physics);
     ~FirstLight();
     float train_x() const {
-        const float t = 1.F - std::min(arrival, 480) / 480.F;
+        const float t = 1.F - float(std::min(arrival, 480)) / 480.F;
         return 88.F * t * t;
     }
     bool allows(Vec3 to, float radius) const;
@@ -76,7 +76,7 @@ struct FirstLight {
         if (eject < 0)
             return -1.F;
         const int slow = std::clamp(airTicks - std::max(0, reel) - 14, 0, 60);
-        return airTicks - slow * .75F;
+        return float(airTicks) - float(slow) * .75F;
     }
     Vec3 latch() const {
         return reel < DropPod::ignition ? DropPod::cradle : DropPod(reel).position;

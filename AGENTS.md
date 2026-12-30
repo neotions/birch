@@ -6,7 +6,8 @@ Start with [Project direction and handoff](docs/PROJECT_DIRECTION.md). It links 
 
 - Use the existing checkout and canonical `build/windows-release/Release/`; no worktrees or alternate release folders.
 - Prefer native C++20 for the engine. Windows x64 is the primary play target. Do not evolve the Babylon prototype into the shipping engine.
-- Before pushing Bit Titans host or shared C++ changes, run `py -3 scripts/check_bt_host.py HEAD` on the outgoing commit. Fix [GCC conversion errors](docs/ENGINEERING_STANDARDS.md#gcc-numeric-conversions) before pushing, even when Windows passes.
+- **Linux GCC can fail the build on implicit int-to-float conversions.** When writing C++ arithmetic, check the range and precision of ticks, indices and counts. Convert bounded integer operands before mixing them with floats, including in headers and `.inc` files. Casting only the result leaves the implicit conversion in place. See the [actual failed expression and fix](docs/ENGINEERING_STANDARDS.md#gcc-numeric-conversions).
+- For Bit Titans host or shared C++ changes, run `py -3 scripts/check_bt_host.py` on the working tree before reporting completion. Fix conversion errors and rerun the check. Before pushing, also run `py -3 scripts/check_bt_host.py HEAD` on the outgoing commit. A Windows build alone does not verify Linux compatibility.
 - Never add a HUD label unless the user explicitly asks for it. This includes floating names, markers with text, and gameplay hints.
 - Follow [build scopes](docs/BUILD_SCOPES.md). For Bit Titans use `py -3 scripts/check.py --scope bt`. For Dangerous Cavern use `py -3 scripts/check.py --scope dc`. For a build alone use `scripts/build.py` with the same scope. Add `--gpu` to checks for graphics changes.
 - The default check is engine-only. For shared engine changes check both games independently or use `--scope active`. For changes to just one game, skip the other game. Run only relevant checks and report what ran and what did not.
