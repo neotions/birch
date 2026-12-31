@@ -278,6 +278,7 @@ struct DominationMatch {
     struct Kill {
         int source{}, victim{}, value{}, tick{};
         WeaponId weapon{WeaponId::none};
+        Chassis destroyed{Chassis::pilot};
     };
     std::array<Kill, 4> feed{};
     std::array<Seat, seats + 1> roster{};

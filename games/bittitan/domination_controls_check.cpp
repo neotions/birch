@@ -630,8 +630,19 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
         step();
     check(view.player().armor <= 0 && seat.meter == 20 && view.player().points == 20 &&
               seat.kills == 2 && view.match().feed[0].weapon == WeaponId::rocketLauncher &&
+              view.match().feed[0].destroyed == Chassis::pilot &&
+              view.match().feed[1].destroyed == Chassis::goliath &&
               view.player().killCamTicks > 0,
           "ejection credit, kill feed weapon or death camera on client");
+    if (!evidence.empty()) {
+        std::filesystem::create_directories(evidence);
+        auto feedCamera = view.camera();
+        birch::DrawList worldDraw, effects, overlay, foreground;
+        const auto casters = draw_game(view, feedCamera, worldDraw, effects, overlay, foreground,
+                                       renderer.width(), renderer.height());
+        present(renderer, view, feedCamera, worldDraw, effects, overlay, foreground, false, casters);
+        renderer.capture(evidence / "kill-feed.bmp");
+    }
     // Verify L (Loadout) remains accessible during death camera and Space skips it.
     press(SDL_SCANCODE_L);
     check(keys.menu.page == Screen::loadout, "L did not open loadout during death camera");

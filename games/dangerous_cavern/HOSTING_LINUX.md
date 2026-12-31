@@ -1,5 +1,7 @@
 # Dangerous Cavern dedicated host for Linux
 
+For a player release, confirm the public host matches the client before publishing [itch.io patch notes](../../docs/PATCH_NOTES.md).
+
 The private server bundle targets Ubuntu 24.04 x86-64. It runs the native campaign and Go account service without a window system. Use the matching Windows itch client. The public account service uses TCP 38120 by default and the native campaign stays on loopback.
 
 Verify the downloaded checksum and extract the archive. Start with a fresh private data directory for an isolated server. Use the account service as an unprivileged user.

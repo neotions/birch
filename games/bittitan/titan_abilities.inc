@@ -30,20 +30,24 @@ void Game::settle_disable(const Player &victim, bool occupied) {
     for (auto &[id, slot] : squad_)
         if (slot.entity == victim.disabledBy) {
             if (team_match()) {
-                grant_points(int(id), victim.actor, 10, victim.disablingWeapon);
+                grant_points(int(id), victim.actor, 10, victim.disablingWeapon, victim.chassis);
                 if (occupied)
                     grant_points(int(id), victim.actor, 5, victim.disablingWeapon);
             }
             exchange(slot);
             if (!team_match())
                 award(occupied ? 15 : 10, AwardSource::titan);
-            credit_titan(Player::killCharge + (occupied ? Player::pilotCharge : 0));
+            credit_titan(Player::killCharge + (occupied ? Player::pilotCharge : 0), victim.disablingWeapon);
             exchange(slot);
             return;
         }
 }
 
-void Game::credit_titan(int charge) {
+void Game::credit_titan(int charge, WeaponId weapon) {
+    // Delayed strikes and disables can settle long after Core activation.
+    if (weapon == WeaponId::tacticalNuke || weapon == WeaponId::mortar ||
+        weapon == WeaponId::skyfall || weapon == WeaponId::laserCore)
+        return;
     auto &p = player_;
     if (firing_range() || p.critical || p.armor <= 0 || frame(p.chassis).coreName.empty() ||
         (team_match() && p.actor > DominationMatch::seats && !p.dome))
@@ -579,7 +583,7 @@ void Game::fire_laser_core() {
                     }
                 for (auto &u : defenders_)
                     if (u.id == *hit.entity) {
-                        damage(u, weapon.damage, hit.region == headRegion ? hit.region : 0);
+                        damage(u, weapon.damage, hit.region == headRegion ? hit.region : 0, false, weapon.id);
                         break;
                     }
             }

@@ -86,6 +86,8 @@ The [operator guide](../games/dangerous_cavern/HOSTING.md) covers the new privat
 
 ## Build and test
 
+Draft [player patch notes](PATCH_NOTES.md) against the last completed itch.io build before preparing the release candidate.
+
 Run PowerShell from the root of the existing Windows checkout. Use the signed-in Butler installation. The API token stays in Butler's identity store. The public client needs only the approved address, Discord application ID and public key fingerprint in `multiplayer.json`.
 
 ```powershell
@@ -177,6 +179,8 @@ foreach ($card in 'loading-brook','loading','mismatch','title') {
     if ($LASTEXITCODE) { throw 'Loading capture failed' }
 }
 ```
+
+After verifying the matching client and any required server changes, [publish and verify the itch.io devlog](PATCH_NOTES.md#when-publishing). Record its URL and completed build ID.
 
 ## Switch the demo server
 

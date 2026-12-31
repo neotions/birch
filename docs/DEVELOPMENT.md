@@ -553,6 +553,8 @@ in CI when its toolchain is installed, with an explicit warning otherwise.
 
 ## 6. Package locally
 
+For a player release, include [versioned itch.io notes](PATCH_NOTES.md) in the candidate review. Keep them in draft until the matching channel build is ready.
+
 `package.py` packages Fabric and Birch Demo together in a platform-named folder and ZIP on Windows or tar.gz on macOS/Linux. It tests the build, installed launcher, extracted archive, checksums
 and relocated asset lookup. It never uploads or publishes. Use `--replace` only
 to replace its previously marked output. See [PACKAGING.md](PACKAGING.md).

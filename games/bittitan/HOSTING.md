@@ -6,7 +6,7 @@ Build the client, host and account helper together from this revision. The publi
 0.23.0 binaries predate online Assault. The gateway starts a separate 12-seat
 `bittitan_host --account-pipe --assault` process. Players share the existing account
 service, server identity and public port. Assault has its own tickets, simulation,
-objective updates and protocol `0x42547b`. The first arrival starts the match.
+objective updates and protocol `0x42547d`. The first arrival starts the match.
 Open seats run bots. After the core falls or time expires, the room shows results
 for ten seconds and starts the next match with connected pilots.
 
@@ -22,7 +22,7 @@ both see the same capture progress before promoting a build.
 ## Published 0.23.0 · Domination hosting
 
 Use the matching 0.23.0 client, native host and account helper. Match protocol
-`0x425478` carries six individual rewards in the owner's snapshot alongside the
+`0x42547c` carries six individual rewards in the owner's snapshot alongside the
 120-grunt roster, both ground convoys, heroes, public decoys, viewer-specific reveals,
 grenades, selectable sidearms, headshot confirmations and multikills. Older match builds are incompatible.
 Co-op uses `0x425479` and named squads
@@ -128,7 +128,9 @@ The [0.22.0 operator walkthrough](../../replicas/bit-titan/RELEASE_0_22.md)
 describes the original installation. Preserve the existing volumes and server
 identity during an upgrade.
 
-### Verify the 0.23.1 candidate
+### Verify the 0.23.2 candidate
+
+Before announcing multiplayer changes in [itch.io patch notes](../../docs/PATCH_NOTES.md), test the matching client on the public gateway and both rooms. Rehearsal alone cannot confirm public availability.
 
 After a successful **Bit Titans main builds** run, use a fresh directory
 with GitHub CLI access. Set `sha` to the full commit ID from the run.
@@ -144,8 +146,8 @@ gh attestation verify bittitan-build.json --repo neotions/birch \
   --source-ref refs/heads/main --source-digest "$sha" --deny-self-hosted-runners
 jq -e --arg sha "$sha" '
   .repository == "neotions/birch" and .sha == $sha and
-  .version == "0.23.1" and .engine_version == "0.8.1" and
-  .zip == "BitTitan-0.23.1-windows-x64.zip" and
+  .version == "0.23.2" and .engine_version == "0.8.1" and
+  .zip == "BitTitan-0.23.2-windows-x64.zip" and
   (.image | test("^ghcr[.]io/neotions/bittitan@sha256:[a-f0-9]{64}$"))
 ' bittitan-build.json
 jq -r '.sha256 + "  " + .zip' bittitan-build.json | sha256sum -c -
@@ -159,7 +161,7 @@ update. Keep the existing namespace, selector, Service and PVC. Set these
 labels on the Deployment and its pod template in the same update.
 
 ```yaml
-app.kubernetes.io/version: "0.23.1"
+app.kubernetes.io/version: "0.23.2"
 birch.engine/version: "0.8.1"
 ```
 
@@ -179,7 +181,7 @@ done
 sudo k3s kubectl -n "$ns" exec deploy/bittitan -c accounts -- \
   /app/bittitan_accounts gateway-status --local --config /data/bittitan-multiplayer.json
 ```
-Use `gateway-status --local` for gateway readiness. Check `domination-status 0.23.1 --local`. Only check `featured-status 0.23.1 --local` when configured. Append `--config PATH` to each command
+Use `gateway-status --local` for gateway readiness. Check `domination-status 0.23.2 --local`. Only check `featured-status 0.23.2 --local` when configured. Append `--config PATH` to each command
 if the public configuration is outside the executable directory.
 
 ## Airspace checks

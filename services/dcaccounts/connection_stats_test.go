@@ -24,7 +24,7 @@ import (
 )
 
 // Match dominationProtocol in games/bittitan/basin.cpp.
-const dominationProtocol = 0x425478
+const dominationProtocol = 0x42547c
 
 func TestTwoRoomsShareTLS(t *testing.T) {
 	exe := os.Getenv("BITTITAN_TEST_NATIVE_HOST")

@@ -63,8 +63,16 @@ void pilot_rack(Arena &arena) {
     for (int t = 1; t < 30; ++t)
         thrower.step({.grenadeHeld = true});
     require(thrower.player().fragFuse == fragFuseTicks - 30, "solo frag cook");
+    const auto arc = thrower.grenade_arc();
+    require(arc.size() >= 13, "held frag preview");
     const auto origin = thrower.camera().eye;
-    for (int t = 0; t < 60; ++t)
+    for (int t = 0; t < 57; ++t)
+        thrower.step({});
+    require(thrower.grenade_arc().empty() &&
+                std::ranges::any_of(thrower.projectiles(), [&](const auto &shot) {
+                    return shot.effect == ShotKind::frag && length(shot.position - arc[12]) < .01F;
+                }), "frag followed preview for 52 flight ticks");
+    for (int t = 57; t < 60; ++t)
         thrower.step({});
     require(std::ranges::any_of(thrower.projectiles(), [&](const auto &shot) {
                 return shot.effect == ShotKind::frag && shot.life == fragFuseTicks - 90 &&
@@ -75,6 +83,7 @@ void pilot_rack(Arena &arena) {
     thrower.restart(Chassis::pilot);
     // Pitch down to hit bare concrete before the Lancer in the center lane.
     thrower.step({.pitchDelta = -.55F, .grenade = true, .grenadeSlot = Loadout::stickySlot});
+    const auto stickyArc = thrower.grenade_arc();
     for (int t = 1; t < 75; ++t)
         thrower.step({});
     const auto stuck = [&] {
@@ -84,6 +93,8 @@ void pilot_rack(Arena &arena) {
                 !stuck()->target.generation && std::abs(stuck()->position.y - .11F) < .02F,
             "sticky bounced off the foundry floor");
     const auto fixed = stuck()->position;
+    require(!stickyArc.empty() && length(stickyArc.back() - fixed) < .01F,
+            "sticky preview ended at floor contact");
     for (int t = 0; t < 30; ++t)
         thrower.step({});
     require(stuck() != thrower.projectiles().end() && stuck()->position == fixed,
@@ -177,6 +188,33 @@ void pilot_rack(Arena &arena) {
     retained.step({.weapon = 0});
     require(retained.player().ammo == pilot_gun(0).magazine - 1 && !retained.player().reloadTicks,
             "stowing a partial magazine must cancel and preserve it");
+}
+void pilot_cover(Arena &arena) {
+    Game game(arena, Chassis::pilot);
+    const Vec3 target = course::plates.back() + Vec3{0, 1.2F, 0};
+    for (const Vec3 half : {Vec3{.6F, .06F, .06F}, Vec3{.07F, .6F, .07F},
+                            Vec3{.6F, .6F, .6F}}) {
+        game.start_gauntlet();
+        game.step({.weapon = f303bSlot});
+        for (int t = 0; t < 60; ++t)
+            game.step({.focus = true});
+        auto input = aim(game, target);
+        input.focus = true;
+        game.step(input);
+        const auto eye = game.camera().eye;
+        const auto barrel = game.muzzle();
+        const auto center = barrel + normalized(target - barrel) * 1.5F;
+        birch::SolidBox cover(arena.physics(), {center - half, center + half});
+        const bool blocked = half.x == .6F && half.y == .6F;
+        require(arena.physics().raycast(barrel, target - barrel) &&
+                    arena.physics().raycast(eye, target - eye).has_value() == blocked,
+                "invalid pilot cover fixture");
+        game.step({.focus = true, .fire = true});
+        require(game.tracers().at(0).payload.id == WeaponId::f303b, "missing F-303B shot");
+        for (int t = 0; t < 6; ++t)
+            game.step({.focus = true});
+        require(game.score().down.back() != blocked, "pilot shot disagreed with visible cover");
+    }
 }
 void pilot_aim(Arena &arena) {
     Game game(arena, Chassis::pilot);
@@ -282,7 +320,8 @@ void pilot_aim(Arena &arena) {
             const auto &shot = game.tracers().back();
             require(shot.age == 0 && shot.payload.id == pilot_gun(slot).shot.id,
                     "expected this tick's pilot round");
-            const auto expected = normalized(view.eye + view.axes().forward * 640.F - shot.from);
+            require(length(shot.from - view.eye) < .0001F, "pilot shot started off sight");
+            const auto expected = view.axes().forward;
             worst = std::max(worst, length(normalized(shot.to - shot.from) - expected));
         }
         require(shots == rounds, "unexpected shot count during tracking");
@@ -1355,6 +1394,7 @@ bool run_game_checks() {
     std::cout << "PASS 60 m same-tick sweep, decreasing speed and increasing drop\n";
     walker_feedback(arena);
     pilot_rack(arena);
+    pilot_cover(arena);
     pilot_aim(arena);
     pilot_feedback(arena);
     titan_armor_checks(arena);

@@ -10,6 +10,7 @@ struct Prompts {
                                       "9", "0", "-", "=", "[", "]", "\\", ";"};
     std::string night{"N"}, freeLook{"Alt"}, track{"F"}, cycleTarget{"Q"};
     std::string grenade{"G"}, smoke{"H"};
+    int grenadeSlot{};
     std::string thermal{"2"}, boom{"C"}, gunCycle{"X"}, optic{"X"}, orbit{"C"}, flare{"5"};
     bool pad{};
     std::string fire{"LMB"}, aim{"RMB"}, reload{"R"}, grapple{"E"}, boost{"C"}, camera{"V"},

@@ -123,6 +123,8 @@ merging. A passing Windows build alone leaves this check open.
 
 ## 4. Evidence required to call it done
 
+For player releases, follow the [itch.io patch notes checklist](PATCH_NOTES.md). Record the completed channel build and verified post URL separately. Flag any pending step.
+
 - **Behavior:** Show the acceptance case and a negative or unchanged case.
   Use a regression test that would fail on the old behavior when feasible.
   A button appearing is not proof the action works. Test the actual route or

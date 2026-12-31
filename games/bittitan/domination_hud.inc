@@ -1,3 +1,83 @@
+// Use the same neutral pose for the loadout and the side-on kill feed.
+void pilot_item_model(DrawList &model, const Game &game, int slot) {
+    Player pose{};
+    pose.chassis = Chassis::pilot;
+    pose.selected = slot;
+    pose.ammo = pilot_gun(slot).magazine;
+    Vec3 socket{}, tip{};
+    cockpit(model, game, 0, 0, 0, 1, 1, 73, socket, tip, &pose);
+}
+
+struct FeedIcon {
+    static constexpr int width = 68, height = 16;
+    struct Run {
+        int x, y, length;
+    };
+    std::vector<Run> runs;
+
+    // Union triangle scanlines once per model. Keep gaps such as trigger guards.
+    void project(const DrawList &model) {
+        float left = 100, right = -100, top = -100, bottom = 100;
+        for (const auto &v : model.vertices) {
+            left = std::min(left, v.position.z);
+            right = std::max(right, v.position.z);
+            top = std::max(top, v.position.y);
+            bottom = std::min(bottom, v.position.y);
+        }
+        if (right <= left || top <= bottom)
+            return;
+        const float scale = std::min(width / (right - left), height / (top - bottom));
+        const auto pixel = [&](float z) {
+            return std::clamp(int(std::round(width * .5F + (z - (left + right) * .5F) * scale)),
+                              0, width);
+        };
+        for (int y = 0; y < height; ++y) {
+            const float row = (top + bottom) * .5F + (height * .5F - float(y) - .5F) / scale;
+            std::array<bool, width> mask{};
+            for (size_t i = 0; i + 2 < model.vertices.size(); i += 3) {
+                int first = width, last = 0;
+                for (size_t j = 0; j < 3; ++j) {
+                    const auto a = model.vertices[i + j].position;
+                    const auto b = model.vertices[i + (j + 1) % 3].position;
+                    if ((a.y > row) == (b.y > row))
+                        continue;
+                    const int x = pixel(std::lerp(a.z, b.z, (row - a.y) / (b.y - a.y)));
+                    first = std::min(first, x);
+                    last = std::max(last, x);
+                }
+                for (int x = first; x < last; ++x)
+                    mask[x] = true;
+            }
+            for (int x = 0; x < width;) {
+                if (!mask[x]) {
+                    ++x;
+                    continue;
+                }
+                const int start = x;
+                while (x < width && mask[x])
+                    ++x;
+                runs.push_back({start, y, x - start});
+            }
+        }
+    }
+};
+
+const FeedIcon *feed_icon(const Game &game, WeaponId weapon) {
+    static std::array<FeedIcon, pilotSlots> icons;
+    for (int slot = 0; slot < pilotSlots; ++slot) {
+        if (pilot_gun(slot).shot.id != weapon)
+            continue;
+        auto &icon = icons[slot];
+        if (icon.runs.empty()) {
+            DrawList model;
+            pilot_item_model(model, game, slot);
+            icon.project(model);
+        }
+        return icon.runs.empty() ? nullptr : &icon;
+    }
+    return nullptr;
+}
+
 constexpr Color teamBlue{.22F, .76F, 1}, teamRed{1, .32F, .2F}, neutral{.91F, .90F, .78F};
 constexpr Color side_color(int local, int team) {
     const int friendly = local > 0 ? DominationMatch::team(local) : 0;
@@ -485,18 +565,41 @@ void team_feedback(DrawList &d, float w, float h, const Game &g, const Prompts &
                                           : m.roster[DominationMatch::owner(id)].name;
     };
     float y = 85;
-    for (const auto &kill : m.feed)
-        if (kill.source && g.tick() - kill.tick < 225) {
-            const auto gun = weapon_name(kill.weapon);
-            const auto text = gun.empty() ? who(kill.source) + "  >  " + who(kill.victim)
-                                          : who(kill.source) + "  [" + std::string(gun) + "]  " +
-                                                who(kill.victim);
-            const float width = d.text_width(text, 1.42F);
-            birch::ui::hud_card(d, w - 31 - width, y - 4, width + 16, 20);
-            caption(d, w - 23 - width, y, text, 1.42F,
-                    team_color(m, DominationMatch::team(kill.source)));
-            y += 22;
+    for (const auto &kill : m.feed) {
+        const int age = g.tick() - kill.tick;
+        if (!kill.source || age < 0 || age >= 300)
+            continue;
+        const float alpha = std::min(1.F, float(300 - age) / 45.F);
+        const Color shadow{0, 0, 0, .85F * alpha};
+        const Color white{1, 1, 1, alpha};
+        float x = w - 16;
+        const auto write = [&](std::string_view text, float scale, Color color) {
+            color.a = alpha;
+            x -= d.text_width(text, scale);
+            caption(d, x + 1, y + 1, text, scale, shadow);
+            caption(d, x, y, text, scale, color);
+            x -= 8;
+        };
+        const auto player = [&](int id) {
+            write(who(id), 1.75F, team_color(m, DominationMatch::team(id)));
+        };
+        if (kill.destroyed != Chassis::pilot)
+            write("[" + std::string(frame(kill.destroyed).name) + "]", 1.42F, paper);
+        player(kill.victim);
+        if (const auto *icon = feed_icon(g, kill.weapon)) {
+            x -= FeedIcon::width;
+            for (int offset : {1, 0})
+                for (const auto &run : icon->runs)
+                    d.rect(x + float(run.x + offset), y + float(run.y + offset) - 2.F,
+                           float(run.length), 1.F, offset ? shadow : white);
+            x -= 8;
+        } else {
+            const auto name = weapon_name(kill.weapon);
+            write(name.empty() ? ">" : name, 1.42F, white);
         }
+        player(kill.source);
+        y += 26;
+    }
     if (!s.ready)
         banner(h * .5F, "L    Choose your loadout to enter", paper);
     else if (p.armor <= 0) {

@@ -1,5 +1,7 @@
 # Local packages and compatibility
 
+Bit Titans and Dangerous Cavern packages for players require [versioned itch.io patch notes](PATCH_NOTES.md). Match the draft to the packaged version and verify the devlog after publication.
+
 > `scripts/package.py` packages the legacy Birch Demo and Fabric pair. It selects the `legacy` scope. With `--skip-build` it requires a tested build configured with `BIRCH_SCOPE=legacy` and `BUILD_TESTING=ON`. For game-specific packages see [build scopes](BUILD_SCOPES.md).
 
 Run `py -3 scripts/package.py` on Windows or `python3 scripts/package.py` on

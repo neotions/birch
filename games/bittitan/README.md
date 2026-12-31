@@ -1,4 +1,4 @@
-# Bit Titans 0.23.1 on Birch 0.8.1
+# Bit Titans 0.23.2 on Birch 0.8.1
 
 Launch `bittitan.exe` to open **Play**. In the development build, Multiplayer opens on **Olympus Assault** (6v6). Move right for **Domination** (16v16). Choose **Olympus Assault** in Solo to play against bots offline. The published 0.23.0 client only offers local Assault. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and the **Heavenfall** campaign work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
@@ -242,7 +242,7 @@ The lobby shows both teams. Select **Choose loadout** or press **L**. Open the w
 - During Domination or Team Deathmatch, open **Esc → Switch team** to replace a bot on the opposite side. A full team has no open human seats. You keep your loadout, personal stats and Titan meter. Vehicles stay behind and team scores stay unchanged. Choose a new spawn in Domination or redeploy at the new base in Team Deathmatch.
 - Start each Domination round at **Home**. When joining a round in progress, confirm your loadout and choose a spawn. Click a symbol on the map or a row in the list, or use the arrow keys and **Enter** or the D-pad and **A**. Home is always available. You can also deploy at any flag your team owns and has air superiority over, even during a ground contest.
 - The five-second respawn countdown includes up to 1.5 seconds of death camera. Press **Space** or **A** to skip it. Choose early and the camera will descend from the map into first person as the countdown ends. Take longer and the game waits for your choice, then plays the full descent. Losing the flag or air superiority clears the choice and keeps the time already spent waiting.
-- Earn **1** for a grunt, **5** for a pilot or capture and **10** for a vehicle. The killing blow awards the vehicle points. When an enemy ejects in Last Stand or during a Flight countdown, the attacker who forced that state receives them. The kill feed shows attacker, weapon and victim using the weapon captured when the shot was fired. Your score and Titan meter survive death. **T** opens the deployment menu on foot. Deployment costs **20** meter points. The meter stops filling while you own a vehicle, including a parked walker.
+- Earn **1** for a grunt, **5** for a pilot or capture and **10** for a vehicle. The killing blow awards the vehicle points. When an enemy ejects in Last Stand or during a Flight countdown, the attacker who forced that state receives them. The kill feed shows the attacker, the weapon used at firing time and the victim. A bracketed chassis after a name means the vehicle was destroyed. A pilot death gets its own entry. Grunt deaths still score but stay out of the feed. Your score and Titan meter survive death. **T** opens the deployment menu on foot. Deployment costs **20** meter points. The meter stops filling while you own a vehicle, including a parked walker.
 - For a walker, aim at clear ground and press **Fire** to confirm or **Aim** to cancel. The drop takes 2.5 seconds. Hold **F** near your walker to board. Hold **F** inside it to get out. Only its owner can board it.
 - Dart launches in flight. Both teams share one Goliath in Domination (human pilots only; AI pilots do not deploy Goliath). If another pilot claims it first, you keep your 20 points. Blue squares mark visible teammates, including grunts. Hold **E** or controller **X** for 0.8 seconds to eject from a healthy Goliath. This returns you to your pilot in midair and frees the gunship for either team.
 - Press **X** or controller **Y** to eject in Last Stand or during the three-second Flight emergency. An aircraft crash is immediately fatal.
@@ -489,6 +489,8 @@ Enemy player kills start a death camera (up to 1.5 seconds in Domination, 3.5 se
 **Diagnostics.** If a fatal exception closes the desktop game, its version and error message are saved in `%APPDATA%\Birch\BitTitan\last-error.log` on Windows. F3 shows air counts and the latest public and private snapshot sizes in Harbor. F6 toggles CSV recording under the Bit Titans preferences folder in `traces`. F7 marks a sample. The trace includes position, speed, frame time, deployment, orbit, tracking, warnings, optics, flare charges and both payload sizes.
 
 ## Local build and checks
+
+For release builds, follow the [patch notes checklist](../../docs/PATCH_NOTES.md) and [Windows promotion procedure](ITCH.md#promote-a-tested-commit).
 
 After setup, run `py -3 scripts/check.py --scope bt` for the Windows game,
 host and headless checks. Add `--gpu` for client, small-menu and controls checks.

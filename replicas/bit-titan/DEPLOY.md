@@ -13,7 +13,7 @@ Each namespace has its own `bittitan` Deployment and `bittitan-state` storage cl
 
 ## 1. Choose the build before downtime
 
-Find the successful push to `main` in [Bit Titans main builds](https://github.com/neotions/birch/actions/workflows/bittitan-main.yml). Record the full commit, run number, game and engine versions. Follow [candidate verification](../../games/bittitan/HOSTING.md#verify-the-0230-candidate) in a fresh directory on a machine with `gh` and `jq`. Check the attestation and Windows ZIP hash. Use the verified record's `image` value on patelserver.
+Find the successful push to `main` in [Bit Titans main builds](https://github.com/neotions/birch/actions/workflows/bittitan-main.yml). Record the full commit, run number, game and engine versions. Follow [candidate verification](../../games/bittitan/HOSTING.md#verify-the-0231-candidate) in a fresh directory on a machine with `gh` and `jq`. Check the attestation and Windows ZIP hash. Use the verified record's `image` value on patelserver.
 
 **Worked example only.** [Run 7](https://github.com/neotions/birch/actions/runs/52695749066) built [86d482c](https://github.com/neotions/birch/commit/86d482c1a10dbc6de32ebd08fd58bac29a30193e), Bit Titans 0.23.0 on Birch 0.8.1. The preceding build also reported 0.23.0. The digest distinguishes them. For a later release replace the entire image reference below.
 
@@ -304,6 +304,8 @@ sudo k3s kubectl -n bittitan-rehearsal exec deploy/bittitan -c accounts -- ./bit
 Check movement, combat and objective progress. Join Domination as well. Disconnect and stop both forwards with **Ctrl+C**. Only then return to step 2 for production.
 
 ## 8. Verify production and publish the client separately
+
+Keep the [itch.io patch notes](../../docs/PATCH_NOTES.md) in draft until the matching Windows build is available and both public rooms pass. Record the post URL alongside the channel build ID.
 
 From the untouched production extraction on Windows, confirm the public address and production fingerprint. No forwarding is needed.
 

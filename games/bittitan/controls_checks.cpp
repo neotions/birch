@@ -378,7 +378,15 @@ void ControlReplay::check_start_menu() {
     click(Card::level);
     expect(menu.page == Screen::career, "signed-in Level tab");
     snap("level");
-    tap(SDL_SCANCODE_ESCAPE);
+    tap(SDL_SCANCODE_LEFT);
+    tap(SDL_SCANCODE_RETURN);
+    tick();
+    expect(menu.at_start(), "Level left wraps to Back");
+    click(Card::level);
+    const auto backCard = AccountLayout::career(2);
+    point(layout.x + (backCard.x + backCard.w * .5F) * layout.s,
+          layout.y + (backCard.y + backCard.h * .5F) * layout.s, true);
+    expect(menu.at_start(), "Level Back card returns to title");
     tick();
     menu.accountName.clear();
     menu.accountAvatar.reset();

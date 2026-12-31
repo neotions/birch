@@ -2489,8 +2489,9 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             part(railX, -.162F, 1.485F, {.056F, .056F, .022F}, iron);
             part(railX, -.208F, 1.36F, {.024F, .024F, .22F}, ceramic);
             // Exposed rear hammer (cocked back during blowback).
-            const float hammerZ = .752F - slideBack * .35F;
-            part(railX, -.175F - slideBack * .18F, hammerZ, {.028F, .054F, .042F}, iron);
+            const Vec3 hammer{railX, -.175F - slideBack * .18F, .752F - slideBack * .35F};
+            strut(model, {railX, -.222F, .83F}, hammer, .028F, .024F, iron);
+            part(hammer.x, hammer.y, hammer.z, {.028F, .054F, .042F}, iron);
             // Keep the vented side plate and meter on the reciprocating slide.
             const float sz = 1.13F - slideBack;
             part(railX, -.156F, sz, {.098F, .084F, .69F}, slideSteel, .012F);
@@ -2562,6 +2563,8 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
             part(.36F, -.34F, .71F, {.18F, .22F, .48F}, graphite, .018F);
             part(.36F, -.29F, 1.01F, {thick + .09F, thick + .055F, .49F}, tint, .026F);
             if (!railDmr) {
+                // Overlap the receiver and barrel without moving the muzzle.
+                part(.36F, -.28F, 1.28F, {thick + .035F, thick + .035F, .10F}, graphite, .012F);
                 part(.36F, -.28F, 1.3F + tube * .5F, {thick, thick, tube}, steel, .014F);
                 part(.36F, -.28F, 1.31F + tube, {thick * 1.5F, thick * 1.45F, .11F}, graphite, .024F);
             }
@@ -4165,6 +4168,26 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
     const CardGroup rightCards{d};
     const float ammoX = w - (paired ? rowLeft : margin) - ammoWidth,
                 ammoTop = paired ? rowTop : h - margin - 64 - sideInset;
+    if (pilot && !g.gauntlet() && !DominationMatch::grunt(p.actor) && p.armor > 0) {
+        const int equipped = paired ? kit.ordnance : keys.grenadeSlot;
+        const auto &grenade = grenades.at(p.throwTicks ? p.throwSlot : equipped);
+        const auto timer = p.fragFuse ? "Fuse " + decimal_tenth(p.fragFuse)
+                           : p.cooldown[1] ? decimal_tenth(p.cooldown[1])
+                           : p.throwTicks ? "Throwing"
+                                          : "Ready";
+        const auto ink = p.fragFuse ? pilotGrenade.color
+                         : p.cooldown[1] ? paper
+                                         : Color{.52F, 1.F, .78F, 1.F};
+        // Leave room for the team loadout and Titan status strip.
+        const float top = ammoTop - (paired ? 62.F : 36.F);
+        const float scale = std::min(1.55F, (ammoWidth - 36.F) /
+                                                (d.text_width(grenade.name, 1.F) +
+                                                 d.text_width("Fuse 4.0s", 1.F)));
+        birch::ui::glass_card(d, ammoX, top, ammoWidth, 30.F);
+        const float y = top + 15.F - scale * 4.F;
+        card_caption(d, ammoX + 11.F, y, grenade.name, scale);
+        card_caption(d, ammoX + ammoWidth - 11.F - d.text_width(timer, scale), y, timer, scale, ink);
+    }
     birch::ui::glass_card(d, ammoX, ammoTop, ammoWidth, paired ? pilotCardHeight : 64.F);
     if (gunshipView) {
         gunship_panel(d, p, keys, ammoTop, ammoX);
@@ -4356,12 +4379,7 @@ void draw_loadout_item(DrawList &ui, const Game &game, std::optional<int> gun, f
     if (preview.mesh.vertices.empty()) {
         DrawList model;
         if (gun) {
-            Player pose{};
-            pose.chassis = Chassis::pilot;
-            pose.selected = *gun;
-            pose.ammo = pilot_gun(*gun).magazine;
-            Vec3 socket{}, tip{};
-            cockpit(model, game, 0, 0, 0, 1, 1, 73, socket, tip, &pose);
+            pilot_item_model(model, game, *gun);
         } else {
             grenade_model(model, {}, ordnance);
         }
@@ -5274,6 +5292,18 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         const float radius = p.orbit ? half * 1.35F : 2.8F;
         light_disc(translucent, origin, right * radius, up * radius,
                   {1.F, .72F, .31F, .8F * fade});
+    }
+    if (!selecting && p.throwTicks > throwRelease) {
+        const auto arc = game.grenade_arc();
+        for (const auto &point : arc) {
+            const float depth = dot(point - camera.eye, axes.forward);
+            if (depth < .3F)
+                continue;
+            const bool end = &point == &arc.back();
+            const float size = std::max(.035F, depth * .004F) * (end ? 2.F : 1.F);
+            light_disc(translucent, point, axes.right * size, axes.up * size,
+                       end ? Color{1.F, .65F, .12F, 1.F} : Color{.65F, .95F, 1.F, .95F});
+        }
     }
     for (const auto &shot : game.projectiles())
         projectile(scene, translucent, camera, shot);

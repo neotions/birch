@@ -387,9 +387,13 @@ constexpr float menuFontScale(float scale) {
 }
 
 constexpr int personalAtlasRows = 256;
+constexpr int personalDisplayPixels = 128;
 struct LocalFontAtlas {
     std::array<menu_font::Glyph, 95> glyphs{};
-    std::array<std::uint8_t, menu_font::width * personalAtlasRows> coverage{};
+    std::array<menu_font::Glyph, 95> display{};
+    std::vector<std::uint8_t> coverage =
+        std::vector<std::uint8_t>(menu_font::width * personalAtlasRows);
+    int rows = personalAtlasRows;
 };
 std::unique_ptr<const LocalFontAtlas> localFont;
 
@@ -493,38 +497,79 @@ bool load_local_ui_font(const std::filesystem::path &file, const std::wstring &f
     if (!gdi.old || gdi.old == HGDI_ERROR || GetTextFaceW(gdi.dc, LF_FACESIZE, face) <= 0 || family != face)
         return false;
     auto atlas = std::make_unique<LocalFontAtlas>();
-    MAT2 transform{};
-    transform.eM11.value = transform.eM22.value = 1;
-    int x = 2, y = 2, row = 0;
-    for (UINT ch = 32; ch <= 126; ++ch) {
-        GLYPHMETRICS metrics{};
-        const auto size = GetGlyphOutlineW(gdi.dc, ch, GGO_GRAY8_BITMAP, &metrics, 0, nullptr, &transform);
-        if (size == GDI_ERROR || size > 8192 || metrics.gmBlackBoxX > 64 || metrics.gmBlackBoxY > 64 ||
-            metrics.gmptGlyphOrigin.x < -64 || metrics.gmptGlyphOrigin.x > 64 ||
-            metrics.gmptGlyphOrigin.y < -64 || metrics.gmptGlyphOrigin.y > 64 || metrics.gmCellIncX <= 0)
-            return false;
-        const int w = static_cast<int>(metrics.gmBlackBoxX), h = static_cast<int>(metrics.gmBlackBoxY);
-        if (x + w + 2 > menu_font::width) { x = 2; y += row + 4; row = 0; }
-        if (y + h + 2 > personalAtlasRows)
-            return false;
-        if (size && w && h) {
-            std::vector<std::uint8_t> bitmap(size);
-            const auto stride = (w + 3) & ~3;
-            if (static_cast<std::size_t>(stride * h) > bitmap.size() ||
-                GetGlyphOutlineW(gdi.dc, ch, GGO_GRAY8_BITMAP, &metrics, size, bitmap.data(), &transform) == GDI_ERROR)
+    const auto rasterize = [&](auto &glyphs, int firstRow, int maxRows, DWORD limit) {
+        MAT2 transform{};
+        transform.eM11.value = transform.eM22.value = 1;
+        int x = 2, y = firstRow + 2, row = 0;
+        for (UINT ch = 32; ch <= 126; ++ch) {
+            GLYPHMETRICS metrics{};
+            const auto size =
+                GetGlyphOutlineW(gdi.dc, ch, GGO_GRAY8_BITMAP, &metrics, 0, nullptr, &transform);
+            if (size == GDI_ERROR || size > 65536 || metrics.gmBlackBoxX > limit ||
+                metrics.gmBlackBoxY > limit || metrics.gmptGlyphOrigin.x < -128 ||
+                metrics.gmptGlyphOrigin.x > 127 || metrics.gmptGlyphOrigin.y < -127 ||
+                metrics.gmptGlyphOrigin.y > 128 || metrics.gmCellIncX <= 0)
                 return false;
-            for (int j = 0; j < h; ++j)
-                for (int i = 0; i < w; ++i)
-                    atlas->coverage[static_cast<std::size_t>((y+j)*menu_font::width+x+i)] =
-                        static_cast<std::uint8_t>(std::min(255, static_cast<int>(bitmap[static_cast<std::size_t>(j*stride+i)])*4));
+            const int w = static_cast<int>(metrics.gmBlackBoxX),
+                      h = static_cast<int>(metrics.gmBlackBoxY);
+            if (x + w + 2 > menu_font::width) {
+                x = 2;
+                y += row + 4;
+                row = 0;
+            }
+            if (y + h + 2 > maxRows)
+                return false;
+            if (y + h + 2 > atlas->rows) {
+                atlas->rows = y + h + 2;
+                atlas->coverage.resize(static_cast<std::size_t>(atlas->rows) * menu_font::width);
+            }
+            if (size && w && h) {
+                std::vector<std::uint8_t> bitmap(size);
+                const auto stride = (w + 3) & ~3;
+                if (static_cast<std::size_t>(stride * h) > bitmap.size() ||
+                    GetGlyphOutlineW(gdi.dc, ch, GGO_GRAY8_BITMAP, &metrics, size, bitmap.data(),
+                                     &transform) == GDI_ERROR)
+                    return false;
+                for (int j = 0; j < h; ++j)
+                    for (int i = 0; i < w; ++i)
+                        atlas->coverage[static_cast<std::size_t>((y + j) * menu_font::width + x +
+                                                                 i)] =
+                            static_cast<std::uint8_t>(std::min(
+                                255,
+                                static_cast<int>(bitmap[static_cast<std::size_t>(j * stride + i)]) *
+                                    4));
+            }
+            glyphs[ch - 32] = {static_cast<std::uint16_t>(x),
+                               static_cast<std::uint16_t>(y + menu_font::height),
+                               static_cast<std::uint16_t>(w),
+                               static_cast<std::uint16_t>(h),
+                               static_cast<std::int8_t>(metrics.gmptGlyphOrigin.x),
+                               static_cast<std::int8_t>(-metrics.gmptGlyphOrigin.y),
+                               static_cast<float>(metrics.gmCellIncX)};
+            x += w + 4;
+            row = std::max(row, h);
         }
-        atlas->glyphs[ch - 32] = {static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y + menu_font::height),
-                                 static_cast<std::uint16_t>(w), static_cast<std::uint16_t>(h),
-                                 static_cast<std::int8_t>(metrics.gmptGlyphOrigin.x),
-                                 static_cast<std::int8_t>(-metrics.gmptGlyphOrigin.y),
-                                 static_cast<float>(metrics.gmCellIncX)};
-        x += w + 4;
-        row = std::max(row, h);
+        return true;
+    };
+    if (!rasterize(atlas->glyphs, 0, personalAtlasRows, 64))
+        return false;
+
+    // Append display coverage only for local outline fonts. A missing or oversized
+    // display face must leave the original HUD and BIRCHPF1 layout usable.
+    LOGFONTW description{};
+    if (GetObjectW(gdi.font, sizeof(description), &description)) {
+        description.lfHeight = -personalDisplayPixels;
+        if (HFONT heading = CreateFontIndirectW(&description)) {
+            const auto previous = SelectObject(gdi.dc, heading);
+            if (previous && previous != HGDI_ERROR) {
+                if (!rasterize(atlas->display, personalAtlasRows, 4096 - menu_font::height, 192)) {
+                    atlas->rows = personalAtlasRows;
+                    atlas->coverage.resize(menu_font::width * personalAtlasRows);
+                }
+                SelectObject(gdi.dc, previous);
+            }
+            DeleteObject(heading);
+        }
     }
     localFont = std::move(atlas);
     return true;
@@ -557,7 +602,7 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
         if (!g.width || !g.height)
             return;
         constexpr auto u = 1.0F / menu_font::width;
-        const auto v = 1.0F / static_cast<float>(menu_font::height + (localFont ? personalAtlasRows : 0));
+        const auto v = 1.0F / static_cast<float>(menu_font::height + (localFont ? localFont->rows : 0));
         // The extra texel lets the UI pass sample coverage without changing
         // draw order. The -2 tag selects the glyph atlas in the unlit pass.
         const float l = x + float(g.left - 1) * px;
@@ -587,11 +632,17 @@ void DrawList::text(float x, float y, const std::string &t, float scale, Color c
             if (!g)
                 continue;
             // Preserve the measured advances, line breaks and baseline across
-            // sizes. Only substitute denser coverage when enlarging public type.
+            // sizes. Display bitmaps never determine the advance.
             const float cell = x;
             if (mono)
                 x += (20.F - g->advance) * .5F * px;
-            if ((mono || px >= 1.4F) && !personalGlyph(ch, text_style)) {
+            const bool personal = personalGlyph(ch, text_style);
+            // Use denser coverage near native size to avoid magnifying rounded glyph bounds.
+            if (personal && px >= .95F && localFont->rows > personalAtlasRows) {
+                const auto index = static_cast<std::size_t>(g - localFont->glyphs.data());
+                draw_atlas_glyph(localFont->display[index], baseline,
+                                 px * menu_font::pixels / personalDisplayPixels);
+            } else if (!personal && (mono || px >= 1.4F)) {
                 const auto &large = menu_font::displayGlyphs[g - menu_font::glyphs];
                 draw_atlas_glyph(large, baseline, px * menu_font::pixels / menu_font::displayPixels);
             } else {
@@ -1181,7 +1232,7 @@ struct Renderer::Impl {
     }
 
     void load_font_atlas() {
-        const Uint32 height = menu_font::height + (localFont ? personalAtlasRows : 0);
+        const auto height = static_cast<Uint32>(menu_font::height + (localFont ? localFont->rows : 0));
         fontSampler = effect_sampler(SDL_GPU_FILTER_LINEAR).release();
         fontCoverage = upload_coverage(menu_font::width, height, [this](std::uint8_t *dst) {
             for (std::size_t j = 0; j < sizeof(menu_font::coverage); j += 2) {

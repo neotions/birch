@@ -134,13 +134,13 @@ static void check_award_feedback(birch::Renderer &renderer, const std::filesyste
             present(renderer, game, camera, scene, alpha, ui, gun);
             renderer.capture(evidence / name);
         }
-        // Measure only the gold total. The contribution rows must stay still.
+        // The gold total now uses font quads (-2), not solid geometry.
         const float scale = std::min(w / 1080.F, h / 640.F);
         const float rowTop = h * .5F - 50.F * scale;
         float top = float(h), bottom = 0;
         for (const auto &v : ui.vertices) {
             const float x = v.position.x, y = v.position.y;
-            if (v.normal.z != 1.F || x < w * .52F || x > w * .62F || y < rowTop ||
+            if (v.normal.z != -2.F || x < w * .52F || x > w * .62F || y < rowTop ||
                 y > h * .5F || v.color.r != 1.F ||
                 v.color.g < .8F || v.color.b > .55F)
                 continue;

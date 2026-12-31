@@ -2,6 +2,8 @@
 
 ## Build and test one component
 
+For a player release, [prepare and publish itch.io patch notes](docs/PATCH_NOTES.md) with the matching build.
+
 After [setup](docs/DEVELOPMENT.md), run the command for the component you changed.
 
 | Component | Windows check |

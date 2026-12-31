@@ -9,6 +9,8 @@ Follow root AGENTS.md and `docs/BUILD_SCOPES.md`. Run from the existing checkout
 
 ## Select one command
 
+For a player release candidate, prepare versioned notes using `docs/PATCH_NOTES.md` before building. Report the draft path. A local build does not publish a devlog.
+
 | Requested output | Windows command |
 | --- | --- |
 | Engine libraries only | `py -3 scripts/build.py --scope engine` |

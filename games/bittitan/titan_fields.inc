@@ -271,7 +271,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
                          DominationMatch::grunt(target.actor) ? 1
                          : target.chassis == Chassis::pilot   ? 5
                                                               : 10,
-                         weapon);
+                         weapon, target.chassis);
         } else if (id != e.owner)
             harborPoints += 5;
         else
@@ -300,7 +300,7 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
             continue;
         if (fallout)
             u.shield = false;
-        damage(u, fatal ? u.health : amount * scale);
+        damage(u, fatal ? u.health : amount * scale, 0, false, weapon);
     }
     if (!mines)
         for (auto &d : drones_) {
@@ -315,9 +315,9 @@ void Game::apply_field(const FieldEffect &e, Vec3 point, float radius, float amo
         if (harborPoints)
             award(harborPoints, AwardSource::strike);
         if (infantryCharge && !player_.escalated)
-            credit_titan(infantryCharge);
+            credit_titan(infantryCharge, weapon);
         for (int i = 0; i < vehicleKills; ++i)
-            credit_titan();
+            credit_titan(Player::killCharge, weapon);
     }
     if (owner)
         exchange(*owner);

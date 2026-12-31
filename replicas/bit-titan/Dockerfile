@@ -1,6 +1,6 @@
 # Build context: the installed BitTitanHost component on Ubuntu.
 FROM ubuntu:24.04
-ARG GAME_VERSION=0.23.1
+ARG GAME_VERSION=0.23.2
 ARG ENGINE_VERSION=0.8.1
 LABEL org.opencontainers.image.version="$GAME_VERSION" org.birch.engine.version="$ENGINE_VERSION"
 RUN apt-get update \

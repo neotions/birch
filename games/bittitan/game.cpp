@@ -1353,12 +1353,12 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
             !infantry && (team_match() ? victim.actor <= DominationMatch::seats : !victim.parked);
         credit_titan(!infantry ? Player::killCharge + (occupied ? Player::pilotCharge : 0)
                      : DominationMatch::grunt(victim.actor) ? Player::gruntCharge
-                                                            : Player::pilotCharge);
+                                                            : Player::pilotCharge, weapon);
         if (team_match()) {
             const int value = DominationMatch::grunt(victim.actor) ? 1
                               : victim.chassis == Chassis::pilot   ? 5
                                                                    : 10;
-            grant_points(player_.actor, victim.actor, value, weapon);
+            grant_points(player_.actor, victim.actor, value, weapon, victim.chassis);
             if (occupied)
                 grant_points(player_.actor, victim.actor, 5, weapon);
         }
@@ -1376,7 +1376,7 @@ float Game::hit_player(SquadMember &slot, float amount, ShotKind kind, bool dire
     return effective;
 }
 
-void Game::damage(Defender &unit, float amount, unsigned region, bool pulse) {
+void Game::damage(Defender &unit, float amount, unsigned region, bool pulse, WeaponId weapon) {
     if (unit.health <= 0)
         return;
     if (unit.shield && !pulse)
@@ -1400,7 +1400,7 @@ void Game::damage(Defender &unit, float amount, unsigned region, bool pulse) {
     if (unit.health <= 0) {
         award(unit.unit == Unit::rifleman ? 1 : 10,
               unit.unit == Unit::rifleman ? AwardSource::grunt : AwardSource::titan);
-        credit_titan(unit.unit == Unit::rifleman ? Player::gruntCharge : Player::killCharge);
+        credit_titan(unit.unit == Unit::rifleman ? Player::gruntCharge : Player::killCharge, weapon);
     }
     unit.hitFlash = 7;
     sounds_.hit = true;
@@ -1827,12 +1827,9 @@ bool Game::smoke_obscures(Vec3 eye, Vec3 delta) const {
 #include "titan_fields.inc"
 
 void Game::cast_laser(const Weapon &weapon) {
-    // Both stages converge at the point under the sight. Cover between that
-    // point and the actual muzzle still blocks the shot.
     constexpr float range = 420.F;
     const auto view = camera();
-    const auto aim = trace(view.eye, view.eye + normalized(view.target - view.eye) * range);
-    const auto start = muzzle(), end = start + normalized(aim.point - start) * range;
+    const auto start = view.eye, end = start + normalized(view.target - start) * range;
     const bool charging = player_.beamCharge != 0;
     const float progress = float(player_.beamCharge) / chargeTicks;
     Tracer beam(start, end, weapon.color, 0, charging ? .014F + progress * .016F : .24F);
@@ -1990,11 +1987,15 @@ void Game::fire(unsigned slot) {
         cast_laser(weapon);
         return;
     }
-    // Center the entire pattern on the sight line. Converging an offset barrel
-    // on the background when the crosshair just misses would shift every pellet.
+    // Trace pilot bullets from the sight so the lowered, right-offset muzzle
+    // cannot clip a ledge or corner that the sight clears.
     const auto view = camera();
     const bool pilotScatter = pilotGun && weapon.kind == scatter;
-    Vec3 start = pilotScatter ? view.eye : muzzle();
+    // AI burst accuracy is tuned for convergence from the physical barrel.
+    const bool bot = player_.actor > 0 && size_t(player_.actor) < bots_.size() &&
+                     !bots_[player_.actor].humanInput;
+    const bool sightLine = pilotScatter || (pilotGun && weapon.kind == ray && !bot);
+    Vec3 start = sightLine ? view.eye : muzzle();
     if (weapon.kind == scatter && !pilotGun) {
         const auto origin = raised(player_.feet, frame(player_.chassis).height * .62F);
         start = firing_origin(origin, origin + look(player_.yaw, player_.pitch) * 1.5F, .1F);
@@ -2033,7 +2034,7 @@ void Game::fire(unsigned slot) {
                                                                                       : 640.F;
     const Vec3 sight = normalized(view.target - view.eye);
     const Vec3 axis = dart ? birch::flight_frame(player_.flight).forward
-                      : pilotScatter
+                      : sightLine
                           ? sight
                           : normalized(trace(view.eye, view.eye + sight * range).point - start);
     if (weapon.kind == impactEmp) {
@@ -2607,25 +2608,64 @@ void Game::update_defenders() {
             d.gait.advance(d.feet, d.yaw, d.height, d.velocity, unit_chassis(d.unit) == Chassis::heavy);
     }
 }
-void Game::throw_grenade(int slot, bool drop) {
+Projectile Game::grenade_launch(int slot, bool drop, Vec3 movement) const {
     const auto &weapon = grenades.at(slot);
     const bool smokeRound = slot == Loadout::smokeSlot;
-    if (smokeRound && effects_.size() + fieldReservations_ >= FieldEffect::capacity)
-        return;
     const auto view = camera();
     const auto start = drop ? raised(player_.feet, .85F) : view.eye;
     const auto aim = normalized(view.target - view.eye);
     const auto velocity = drop ? Vec3{0, -1, 0}
                                : normalized(aim + Vec3{0, .15F, 0}) * (32.F * grenadeRangeScale) +
-                                     horizontal(motor_->velocity()) * .35F;
+                                     horizontal(movement) * .35F;
     // EMP has a cleanup timeout only. A missed throw expires without a pulse.
     const int remaining = weapon.kind == pilotEmp ? 600
                           : smokeRound            ? smokeFuseTicks
                           : weapon.kind == sticky ? stickyFuseTicks
-                                                  : std::exchange(player_.fragFuse, 0);
-    projectiles_.push_back({entities_.spawn({start}), ProjectileKind::heavyRound, start, velocity,
-                            weapon.color, weapon.damage, weapon.radius, .22F, remaining, pilot_, {},
-                            weapon.kind, weapon.id});
+                                                  : player_.fragFuse;
+    return {{}, ProjectileKind::heavyRound, start, velocity, weapon.color, weapon.damage,
+            weapon.radius, .22F, remaining, pilot_, {}, weapon.kind, weapon.id};
+}
+
+birch::PointHit Game::grenade_step(Projectile &p) const {
+    p.velocity.y -= 22.F * grenadeRangeScale * stepSeconds;
+    const auto travel = p.velocity * stepSeconds;
+    const auto hit = trace(p.position, p.position + travel, false, p.size * .5F, p.source);
+    p.position += travel * hit.fraction;
+    return hit;
+}
+
+std::vector<Vec3> Game::grenade_arc() const {
+    if (player_.throwTicks <= throwRelease || player_.armor <= 0 ||
+        player_.chassis != Chassis::pilot)
+        return {};
+    // Remote views receive Pilot velocity without the host's character motor.
+    auto shot = grenade_launch(player_.throwSlot, false, player_.velocity);
+    if (shot.effect == frag)
+        shot.life -= player_.throwTicks - throwRelease;
+    std::vector<Vec3> points;
+    const int ticks = std::min(shot.life, 240);
+    for (int i = 1; i <= ticks; ++i) {
+        const auto hit = grenade_step(shot);
+        const bool stop = hit.status != birch::HitStatus::clear || i == ticks;
+        if (stop || i % 4 == 0)
+            points.push_back(shot.position);
+        if (stop)
+            break;
+    }
+    return points;
+}
+
+void Game::throw_grenade(int slot, bool drop) {
+    const auto &weapon = grenades.at(slot);
+    const bool smokeRound = slot == Loadout::smokeSlot;
+    if (smokeRound && effects_.size() + fieldReservations_ >= FieldEffect::capacity)
+        return;
+    auto shot = grenade_launch(slot, drop, motor_->velocity());
+    if (shot.effect == frag)
+        player_.fragFuse = 0;
+    const auto start = shot.position;
+    shot.id = entities_.spawn({start});
+    projectiles_.push_back(shot);
     if (smokeRound) {
         projectiles_.back().pendingField = field_source(FieldKind::smoke, start);
         ++fieldReservations_;
@@ -2643,10 +2683,7 @@ void Game::advance_grenade(Projectile &p) {
         } else
             p.target = {};
     } else if (p.effect == pilotEmp || lengthSquared(p.velocity) > 0) {
-        p.velocity.y -= 22.F * grenadeRangeScale * stepSeconds;
-        const auto travel = p.velocity * stepSeconds;
-        const auto hit = trace(p.position, p.position + travel, false, p.size * .5F, p.source);
-        p.position += travel * hit.fraction;
+        const auto hit = grenade_step(p);
         if (p.effect == pilotEmp) {
             if (hit.status == birch::HitStatus::clear && --p.life) {
                 entities_.setPosition(p.id, p.position);

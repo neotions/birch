@@ -597,6 +597,9 @@ void check_titan_kits() {
         return game.effects_.front().start;
     };
     const int warning = strike(Chassis::heavy);
+    auto &sledge = game.squad_.at(1).player;
+    sledge.feet = lane(-85);
+    sledge.coreCharge = 480;
     game.spawn_actor(2, Chassis::heavy, lane(-10));
     game.spawn_actor(3, Chassis::pilot, lane(-25));
     game.spawn_actor(4, Chassis::medium, lane(40));
@@ -606,7 +609,7 @@ void check_titan_kits() {
     require(hp(1) == 5000 && hp(2) == 5000, "TACTICAL NUKE landed early");
     ++game.tick_;
     game.update_fields();
-    require(!hp(1) && !hp(2) && !game.squad_.at(2).player.critical && hp(3) == 100 && hp(4) == 3000,
+    require(hp(1) == 5000 && !hp(2) && !game.squad_.at(2).player.critical && hp(3) == 100 && hp(4) == 3000,
             "TACTICAL NUKE lethality, emergency bypass, ally exemption or radius");
     game.spawn_actor(2, Chassis::heavy, lane(-10));
     for (int second = 1; second <= 120; ++second) {
@@ -614,6 +617,7 @@ void check_titan_kits() {
         game.update_fields();
         require(hp(2) == 5000 - 5 * second && hp(3) == 100, "radiation damage or teams");
     }
+    require(sledge.coreCharge == 480, "Tactical Nuke kill recharged Core");
     require(game.effects_.empty(), "radiation expiry");
 
     const int barrage = strike(Chassis::lynx);

@@ -19,11 +19,11 @@ using namespace birch::net;
 namespace {
 using Match = DominationMatch;
 constexpr VisitId basinVisit{11, 2};
-constexpr unsigned partySize = 5, dominationProtocol = 0x425478;
+constexpr unsigned partySize = 5, dominationProtocol = 0x42547c;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned protocol = 0x425479;
 constexpr VisitId assaultVisit{11, 6};
-constexpr unsigned assaultProtocol = 0x42547b;
+constexpr unsigned assaultProtocol = 0x42547d;
 VisitId visit_for(const Game &game) {
     return game.assault_state() ? assaultVisit : game.domination() ? downtownVisit : basinVisit;
 }

@@ -1050,6 +1050,7 @@ class Game {
     bool cycleDay{};
     HarborTime harborTime{HarborTime::day};
     [[nodiscard]] birch::CameraView camera(const Input &pending = {}) const;
+    [[nodiscard]] std::vector<Vec3> grenade_arc() const;
     [[nodiscard]] Vec3 muzzle() const;
     [[nodiscard]] int magazine() const;
     [[nodiscard]] int reload_duration() const;
@@ -1220,7 +1221,7 @@ class Game {
     FieldEffect field_source(FieldKind kind, Vec3 point) const;
     void apply_field(const FieldEffect &field, Vec3 point, float radius, float damage,
                      WeaponId weapon);
-    void credit_titan(int charge = Player::killCharge);
+    void credit_titan(int charge = Player::killCharge, WeaponId weapon = WeaponId::none);
     void settle_disable(const Player &victim, bool occupied);
     void restore_shield(float amount);
     bool drop_mines();
@@ -1252,7 +1253,8 @@ class Game {
     bool bot_target_core(const Player &p, Vec3 eye, Input &in) const;
     void board(int id);
     bool dismount(int id, bool eject);
-    void grant_points(int id, int victim, int value, WeaponId weapon = WeaponId::none);
+    void grant_points(int id, int victim, int value, WeaponId weapon = WeaponId::none,
+                      Chassis destroyed = Chassis::pilot);
     const Player *bot_target(int id, Vec3 eye);
     Input bot_input(int id);
     void capture_flags();
@@ -1346,6 +1348,8 @@ class Game {
     std::optional<HitKind> hurt_member(SquadMember &slot, birch::EntityHandle source, float amount,
                                        unsigned region = 0, Vec3 incoming = {}, bool pulse = false);
     void update_defenders();
+    Projectile grenade_launch(int slot, bool drop, Vec3 movement) const;
+    birch::PointHit grenade_step(Projectile &p) const;
     void throw_grenade(int slot, bool drop);
     void advance_grenade(Projectile &p);
     void update_projectiles();
@@ -1363,7 +1367,8 @@ class Game {
     friend bool airspace_checks();
     friend void check_flight(Game &host);
     friend void check_drones(Game &host);
-    void damage(Defender &unit, float amount, unsigned region = 0, bool pulse = false);
+    void damage(Defender &unit, float amount, unsigned region = 0, bool pulse = false,
+                WeaponId weapon = WeaponId::none);
     std::optional<HitKind> hurt(birch::EntityHandle source, float amount, unsigned region,
                                 Vec3 incoming, bool pulse = false);
     void resolve_damage(bool crash, bool lethal = false);

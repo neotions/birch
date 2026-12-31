@@ -17,9 +17,11 @@ void write_match(Writer &w, const Match &m, int local) {
         w.word(f.progress + Match::full);
         w.word(f.owner + 1 + 4 * int(f.contested) + 8 * (f.airLead + 1) + 32 * (f.boost + 1));
     }
+    // Split the points byte between the award and the chassis at impact.
+    static_assert(deploymentCount <= 16);
     for (auto &event : m.feed) {
         w.word(unsigned(event.source) | unsigned(event.victim) << 8 | unsigned(event.value) << 16 |
-               unsigned(event.weapon) << 24);
+               unsigned(event.destroyed) << 20 | unsigned(event.weapon) << 24);
         w.word(event.tick);
     }
 }
@@ -74,11 +76,13 @@ void read_match(Reader &r, Match &m) {
     for (auto &e : m.feed) {
         const auto bits = r.word();
         const unsigned weapon = bits >> 24;
-        Reader::require(weapon < weaponCount);
-        e = {int(bits & 255), int((bits >> 8) & 255), int((bits >> 16) & 255),
-             int(r.word(INT_MAX)), static_cast<WeaponId>(weapon)};
+        const unsigned chassis = (bits >> 20) & 15;
+        Reader::require(weapon < weaponCount && chassis < deploymentCount);
+        e = {int(bits & 255), int((bits >> 8) & 255), int((bits >> 16) & 15),
+             int(r.word(INT_MAX)), static_cast<WeaponId>(weapon), static_cast<Chassis>(chassis)};
         Reader::require(e.source <= Match::lastActor && e.victim <= Match::pistonKill &&
-                        e.value <= 10 &&
+                        !Match::grunt(e.victim) && e.value <= 10 &&
+                        (e.value == 10 || e.destroyed == Chassis::pilot) &&
                         (e.source ? e.victim > 0 : !e.victim && !e.value && !e.tick && !weapon));
     }
 }

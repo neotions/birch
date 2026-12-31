@@ -619,6 +619,7 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
         ui.backdrop = 0;
         foreground.vertices.clear();
         auto prompts = controls.prompts(pilot.chassis);
+        prompts.grenadeSlot = menu.grenadeSlot;
         prompts.preview = menu.preview;
         prompts.calling = menu.page == Screen::titan;
         prompts.cardFocus = prompts.calling ? menu.card_focus() : -1;

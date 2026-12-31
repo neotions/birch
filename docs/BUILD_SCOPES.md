@@ -42,6 +42,8 @@ DC shares world host code, audio and textures with the demos. Some engine checks
 
 ## CI and packages
 
+For a release candidate, [draft the patch notes](PATCH_NOTES.md) before pushing. Verify the published itch.io build and record the devlog URL after promotion.
+
 BT and DC have independent Windows and Linux jobs. Product-only changes select that product. Shared engine and common build changes select both games and the engine. Service-only changes use the corresponding game paths. Review workflow filters when adding shared headers or game-specific Go files.
 
 Only a qualifying push to main can create a [BT release candidate](../games/bittitan/ITCH.md). Promotion verifies that exact commit. A DC-only commit cannot be promoted as BT. Do not substitute an older artifact.

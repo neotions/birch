@@ -13,6 +13,8 @@ Identify game, client or server, environment, destination, exact revision or art
 
 ## Follow the selected route
 
+Follow `docs/PATCH_NOTES.md` for every player release. Check the draft against the exact candidate. Once the matching itch.io build and advertised services are live, publish the devlog with authorization and verify it. Report the post URL, channel and build ID, or identify the pending step.
+
 ### Bit Titans Windows client
 
 Use `games/bittitan/ITCH.md`, `games/bittitan/HOSTING.md` and both `.github/workflows/bittitan-main.yml` and `.github/workflows/bittitan-windows.yml`.

@@ -1343,6 +1343,7 @@ void Game::step_assault() {
             }
         }
         step_control(id);
+        bots_[id].humanInput = human;
     }
     match_.localEquipTicks = equip_window_ticks(match_.local);
     for (int id = Match::parkedLast + 1; id <= Match::parkedLast + 2 * assault::MatchState::gruntsPerTeam; ++id) {

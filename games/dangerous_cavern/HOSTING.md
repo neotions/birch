@@ -1,5 +1,7 @@
 # Dangerous Cavern 0.22.0 · Multiplayer
 
+For a player release, confirm live compatibility before announcing multiplayer changes in the [itch.io patch notes](../../docs/PATCH_NOTES.md).
+
 Use the matching 0.22.0 client, host and account helper. The private owner snapshot now includes the incoming damage direction and held item details. Disconnecting preserves personal claims during the same host session. Restarting the host resets them.
 
 Update the client, account bridge, world packs and native host together. Deploy the matching Brook 16 and Knockwater 6 packs. Older builds need the matching client. Character progress is preserved. Back up the private server folder before changing versions. The account service reads DCP1 through DCP6 and writes DCP6 on the next save. It preserves both teleport timers, Strange Matter and the iron rail discoveries. Older multiplayer accounts earn Strange Matter on their next Hollow Hart victory. It records position and facing on disconnect, on travel and at five-second intervals while moving. Players with no saved location begin at the Hearth. A rollback to an older account service needs the original backup.

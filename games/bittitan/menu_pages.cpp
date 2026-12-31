@@ -246,6 +246,75 @@ void StartMenu::draw_account(DrawList &ui, Box b, std::string_view label, std::s
     ui.text(left, center - 4.6F * size, display, size, white);
 }
 
+void PauseMenu::draw_career(DrawList &ui, const birch::Renderer &r) const {
+    const StartMenu layout(r, wheel);
+    layout.background(ui, wheel.artwork("Olympus"));
+    const float s = layout.s;
+    const auto x = [&](float px) { return layout.x + px * s; };
+    const auto y = [&](float py) { return layout.y + py * s; };
+    StartMenu::shade(ui, 0, y(50), layout.w, 565 * s, {.01F, .02F, .04F, .87F});
+    constexpr auto white = StartMenu::white, muted = StartMenu::muted;
+    constexpr auto accent = birch::app::menuAccent;
+    auto label = [&](float left, float top, std::string_view value, float size, birch::Color color,
+                     float width, bool right = false) {
+        const float font = s * std::min(size, width / std::max(1.F, ui.text_width(value, 1)));
+        ui.text(x(left) - (right ? ui.text_width(value, font) : 0), y(top), std::string(value),
+                font, color);
+    };
+    label(244, 16, "LEVEL", 2.F, muted, 200);
+    label(0, 119, accountName.empty() ? "Guest" : accountName, 4.8F, white, 574);
+    const int slot = conflict();
+    if (importGuest)
+        label(0, 244, "Import the classes you edited as a guest?", 2.8F, white, 574);
+    else if (slot >= 0) {
+        label(0, 235, "Class " + std::to_string(slot + 1) + " changed on both devices", 2.8F, white,
+              574);
+        label(0, 300, "Local     " + presets.slots[slot].name, 2.3F, muted, 574);
+        label(0, 344, "Account     " + presets.conflicts[slot]->name, 2.3F, muted, 574);
+    } else if (accountName.empty())
+        label(0, 244, "Sign in to earn player and weapon XP.", 2.8F, white, 574);
+    else {
+        const int level = career_level(careerXP);
+        label(0, 213, std::to_string(level) + " / 55", 7.6F, white, 340);
+        label(574, 217, "LIFETIME XP", 1.8F, muted, 202, true);
+        const auto xp = [](std::int64_t amount) {
+            auto digits = std::to_string(amount);
+            for (auto end = digits.size(); end > 3; end -= 3)
+                digits.insert(end - 3, ",");
+            return digits + " XP";
+        };
+        float progress = 1;
+        std::string target;
+        if (level < 55) {
+            const auto start = threshold(level);
+            const auto next = threshold(level + 1);
+            progress = static_cast<float>(careerXP - start) / static_cast<float>(next - start);
+            target = xp(next - careerXP) + " to next level";
+        }
+        label(574, 248, xp(careerXP), 3.2F, white, 226, true);
+        label(0, 351, target, 2.45F, white, 450);
+        label(574, 351, std::to_string(static_cast<int>(progress * 100)) + "%", 2.45F, accent, 110,
+              true);
+        ui.rect(x(0), y(398), 574 * s, 12 * s, {.8F, .85F, .95F, .32F});
+        ui.rect(x(0), y(398), 574 * s * progress, 12 * s, accent);
+    }
+    const std::string_view actions[] = {importGuest           ? "Import guest classes"
+                                        : slot >= 0           ? "Keep local"
+                                        : accountName.empty() ? "Sign In"
+                                                              : "Rename pilot",
+                                        importGuest           ? "Skip import"
+                                        : slot >= 0           ? "Use account"
+                                        : accountName.empty() ? "Back"
+                                                              : "Sign out",
+                                        "Back"};
+    for (int i = 0; i < career_rows(); ++i) {
+        const auto b = AccountLayout::career(i);
+        StartMenu::card(ui, x(b.x), y(b.y), b.w * s, b.h * s, s, focus == i);
+        label(b.x + 18, b.y + 21, actions[i], 2.1F, white, b.w - 36);
+    }
+    label(0, 632, message, 1.9F, white, 960);
+}
+
 void PauseMenu::draw_login(DrawList &ui, const birch::Renderer &r) const {
     const StartMenu layout(r, wheel);
     layout.background(ui, wheel.artwork("Olympus"));

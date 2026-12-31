@@ -338,6 +338,9 @@ struct AccountLayout {
             return px >= x && px < x + w && py >= y && py < y + h;
         }
     };
+    static constexpr Tile career(int index) {
+        return {196.F * static_cast<float>(index), 517, 182, 62};
+    }
     static constexpr Tile confirmLogin{0, 419, 302, 56}, cancelLogin{318, 419, 154, 56};
 };
 } // namespace bittitan

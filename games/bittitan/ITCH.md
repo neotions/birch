@@ -50,6 +50,8 @@ The player-facing copy ends above the gallery order. Check that the matching acc
 
 ## Publish the Windows client
 
+Before the main build, prepare [versioned patch notes](../../docs/PATCH_NOTES.md) against the last completed itch.io Windows build. See [0.23.2](patch-notes/0.23.2.md).
+
 The [main workflow](../../.github/workflows/bittitan-main.yml) builds and tests
 both platforms on BT and shared changes. A DC-only commit has no BT candidate and cannot be promoted. Each successful qualifying push publishes an image by commit and a
 `bit-titans-main-<full-commit>` prerelease containing the Windows ZIP, SHA-256
@@ -57,7 +59,7 @@ checksum and attested build record. These downloads use the public multiplayer
 settings. Temporary Actions artifacts expire after seven days. Promotion uses
 the prerelease, registry and successful workflow run, so retain all three.
 
-For Bit Titans 0.23.1 on Birch 0.8.1, check `version` and `engine_version`
+For Bit Titans 0.23.2 on Birch 0.8.1, check `version` and `engine_version`
 in `bittitan-build.json`. The Windows job reads the engine version from the
 extracted client. The Linux image must match both values before publication.
 GitHub attests the record containing the client SHA-256, server digest and
@@ -99,6 +101,8 @@ git merge-base --is-ancestor origin/Release/Bit-Titans/Windows FULL_SHA
    `neotions/bit-titans:windows`. The original ZIP and checksum become the
    latest [GitHub Release](https://github.com/neotions/birch/releases) under
    `bit-titans-v<version>-windows-<first-12-sha>`.
+
+4. Run `butler status neotions/bit-titans:windows`. Wait for a completed build at the promoted version. Confirm public multiplayer compatibility, then [publish and verify the devlog](../../docs/PATCH_NOTES.md#when-publishing) with authorization. Record the build ID and post URL separately. If only the post is missing, resume there.
 
 ### Recovery
 

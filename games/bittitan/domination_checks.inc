@@ -752,7 +752,9 @@ void check_eden() {
         check(late.view.match().deathmatch, "late join mode");
         check(!m.roster[2].spawn.pending() && !m.can_spawn(2, Match::home),
               "spawn picker leaked into Team Deathmatch");
+        const auto previousFeed = m.feed.front().victim;
         world.grant_points(1, Match::parkedLast + 2, 1);
+        check(m.feed.front().victim == previousFeed, "grunt death displaced kill feed");
         world.grant_points(1, Match::locustKill, 1);
         world.grant_points(1, Match::hornetKill, 2);
         world.grant_points(1, 2, 5);

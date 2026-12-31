@@ -1,5 +1,7 @@
 # Bit Titans on a single K3s node
 
+Coordinate [itch.io patch notes](../../docs/PATCH_NOTES.md) with the public client and server checks. Record which modes are ready before announcing them.
+
 Use [DEPLOY.md](DEPLOY.md) to upgrade rehearsal and production on patelserver.
 The [0.22.0 installation](RELEASE_0_22.md) is historical.
 

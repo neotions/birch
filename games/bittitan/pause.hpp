@@ -365,6 +365,7 @@ class PauseMenu {
         if (!accountName.empty())
             join_public(assaultRoom);
     }
+    void draw_career(birch::DrawList &ui, const birch::Renderer &r) const;
     void draw_login(birch::DrawList &ui, const birch::Renderer &r) const;
     std::array<Preset, 5> guestClasses{};
     int conflict() const {
@@ -651,7 +652,7 @@ class PauseMenu {
             bool classes = page == Screen::classes;
             int count = classes ? 7 : career_rows();
             focus = std::min(focus, count - 1);
-            MenuSheet sheet(r, count);
+
             if (renameClass) {
                 if (click && class_hit(r, pixel.x, pixel.y) == 7)
                     enter = true;
@@ -688,18 +689,29 @@ class PauseMenu {
                 classItem = -1;
                 return;
             }
+            if (!classes && (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT))
+                focus = (focus + (k == SDL_SCANCODE_LEFT ? count - 1 : 1)) % count;
             if (classes && (motion || click || key))
                 classItem = -1;
             if (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_TAB || k == SDL_SCANCODE_UP)
                 focus = (focus + count + (k == SDL_SCANCODE_UP ? -1 : 1)) % count;
             if (click || motion) {
-                int hit = classes ? class_hit(r, pixel.x, pixel.y) : sheet.hit(pixel.x, pixel.y);
+                int hit = -1;
+                if (classes)
+                    hit = class_hit(r, pixel.x, pixel.y);
+                else {
+                    const StartMenu layout(r, wheel);
+                    for (int i = 0; i < count; ++i)
+                        if (AccountLayout::career(i).contains((pixel.x - layout.x) / layout.s,
+                                                              (pixel.y - layout.y) / layout.s))
+                            hit = i;
+                }
                 if (classes && hit >= 7) {
                     focus = classSlot;
                     classItem = hit - 8;
                 } else if (hit >= 0)
                     focus = hit;
-                else if (classes || !sheet.action_hit(pixel.x, pixel.y))
+                else
                     return;
             }
             if (classes && focus < 5)
@@ -988,50 +1000,8 @@ class PauseMenu {
             draw_classes(ui, r, game, keys);
             return;
         }
-        if (page == Screen::career) {
-            ui.rect(0, 0, float(r.width()), float(r.height()), {.02F, .03F, .05F, .65F});
-            MenuSheet sheet(r, career_rows());
-            sheet.begin(ui, "Level", account_label(), "");
-            int slot = conflict();
-            const auto first = importGuest           ? "Import guest classes"
-                               : slot >= 0           ? "Keep local"
-                               : accountName.empty() ? "Sign In"
-                                                     : "Rename pilot";
-            const auto second = importGuest ? "Skip import"
-                                : slot >= 0 ? "Use account"
-                                : accountName.empty() ? "Back" : "Sign out";
-            sheet.row(ui, 0, first, "", focus == 0, focus == 0);
-            sheet.row(ui, 1, second, "", focus == 1, focus == 1);
-            if (career_rows() == 3)
-                sheet.row(ui, 2, "Back", "", focus == 2, focus == 2);
-            auto line = [&](float y, std::string text) {
-                sheet.text(ui, 22, y, text, 1.9F, stock::menuText, 418);
-            };
-            if (importGuest)
-                line(92, "Import the classes you edited as a guest?");
-            else if (slot >= 0) {
-                line(92, "Class " + std::to_string(slot + 1) + " changed on both devices");
-                line(148, "Local     " + presets.slots[slot].name);
-                line(192, "Account     " + presets.conflicts[slot]->name);
-            } else if (accountName.empty())
-                line(92, "Sign in to earn player and weapon XP.");
-            else {
-                int level = career_level(careerXP);
-                line(92, "Level " + std::to_string(level) + "   /   55");
-                line(140, std::to_string(careerXP) + " lifetime XP");
-                float progress = 1;
-                if (level < 55) {
-                    line(185,
-                         std::to_string(threshold(level + 1) - careerXP) + " XP to next level");
-                    progress = float(careerXP - threshold(level)) /
-                               float(threshold(level + 1) - threshold(level));
-                }
-                sheet.box(ui, 22, 230, 418, 7, stock::menuMuted);
-                sheet.box(ui, 22, 230, 418 * progress, 7, stock::menuAccent);
-            }
-            sheet.footer(ui, message, focus == 2 ? "Back" : focus ? second : first, false);
-            return;
-        }
+        if (page == Screen::career)
+            return draw_career(ui, r);
         ui.rect(0, 0, static_cast<float>(r.width()), static_cast<float>(r.height()),
                 {.04F, .06F, .08F, .63F});
         if (page == Screen::settings) {

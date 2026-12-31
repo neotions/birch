@@ -351,10 +351,10 @@ void Game::rotate_match() {
     match_.stage = Match::Stage::opening;
     match_.remaining = Match::openingTicks;
 }
-void Game::grant_points(int id, int victim, int value, WeaponId weapon) {
-    if (victim) {
+void Game::grant_points(int id, int victim, int value, WeaponId weapon, Chassis destroyed) {
+    if (victim && !Match::grunt(victim)) {
         std::move_backward(match_.feed.begin(), match_.feed.end() - 1, match_.feed.end());
-        match_.feed.front() = {id, victim, value, tick_, weapon};
+        match_.feed.front() = {id, victim, value, tick_, weapon, destroyed};
     }
     if (Match::grunt(id))
         return;
@@ -586,10 +586,10 @@ bool Game::dismount(int id, bool eject) {
         else if (p.lastAttacker.generation && tick_ - p.attackedAt <= 5 * 60)
             for (const auto &[actor, attacker] : squad_)
                 if (attacker.entity == p.lastAttacker) {
-                    grant_points(int(actor), id, 10, p.lastAttackWeapon);
+                    grant_points(int(actor), id, 10, p.lastAttackWeapon, p.chassis);
                     auto &attackingSlot = squad_.at(actor);
                     exchange(attackingSlot);
-                    credit_titan();
+                    credit_titan(Player::killCharge, p.lastAttackWeapon);
                     exchange(attackingSlot);
                     break;
                 }
