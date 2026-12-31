@@ -128,7 +128,7 @@ The [0.22.0 operator walkthrough](../../replicas/bit-titan/RELEASE_0_22.md)
 describes the original installation. Preserve the existing volumes and server
 identity during an upgrade.
 
-### Verify the 0.23.0 candidate
+### Verify the 0.23.1 candidate
 
 After a successful **Bit Titans main builds** run, use a fresh directory
 with GitHub CLI access. Set `sha` to the full commit ID from the run.
@@ -144,8 +144,8 @@ gh attestation verify bittitan-build.json --repo neotions/birch \
   --source-ref refs/heads/main --source-digest "$sha" --deny-self-hosted-runners
 jq -e --arg sha "$sha" '
   .repository == "neotions/birch" and .sha == $sha and
-  .version == "0.23.0" and .engine_version == "0.8.1" and
-  .zip == "BitTitan-0.23.0-windows-x64.zip" and
+  .version == "0.23.1" and .engine_version == "0.8.1" and
+  .zip == "BitTitan-0.23.1-windows-x64.zip" and
   (.image | test("^ghcr[.]io/neotions/bittitan@sha256:[a-f0-9]{64}$"))
 ' bittitan-build.json
 jq -r '.sha256 + "  " + .zip' bittitan-build.json | sha256sum -c -
@@ -159,7 +159,7 @@ update. Keep the existing namespace, selector, Service and PVC. Set these
 labels on the Deployment and its pod template in the same update.
 
 ```yaml
-app.kubernetes.io/version: "0.23.0"
+app.kubernetes.io/version: "0.23.1"
 birch.engine/version: "0.8.1"
 ```
 
@@ -179,7 +179,7 @@ done
 sudo k3s kubectl -n "$ns" exec deploy/bittitan -c accounts -- \
   /app/bittitan_accounts gateway-status --local --config /data/bittitan-multiplayer.json
 ```
-Use `gateway-status --local` for gateway readiness. Check `domination-status 0.23.0 --local`. Only check `featured-status 0.23.0 --local` when configured. Append `--config PATH` to each command
+Use `gateway-status --local` for gateway readiness. Check `domination-status 0.23.1 --local`. Only check `featured-status 0.23.1 --local` when configured. Append `--config PATH` to each command
 if the public configuration is outside the executable directory.
 
 ## Airspace checks

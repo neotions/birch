@@ -1,5 +1,5 @@
 # Stage the built Windows client and a separate dedicated server. No upload.
-param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.23.0',
+param([ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')][string]$Version='0.23.1',
       [ValidatePattern('^[A-Za-z0-9_-]{43}$')][string]$ProductionFingerprint=$env:BITTITAN_PRODUCTION_FINGERPRINT,
       [ValidatePattern('^[a-z][a-z0-9-]{0,23}$')][string]$BuildLabel,
       [ValidatePattern('^bittitan(?:_[a-z0-9_]+)?\.exe$')][string]$ClientExe='bittitan.exe')

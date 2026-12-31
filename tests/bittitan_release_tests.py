@@ -16,7 +16,7 @@ import bittitan_release as bt
 SHA = "a" * 40
 OTHER = "b" * 40
 IMAGE = bt.IMAGE + "@sha256:" + "1" * 64
-VERSION = "0.23.0"
+VERSION = "0.23.1"
 ENGINE = "0.8.1"
 SETTINGS = dict(address="example.org:1234", client_id="1", fingerprint="A" * 43)
 

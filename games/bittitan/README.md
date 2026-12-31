@@ -1,4 +1,4 @@
-# Bit Titans 0.23.0 on Birch 0.8.1
+# Bit Titans 0.23.1 on Birch 0.8.1
 
 Launch `bittitan.exe` to open **Play**. In the development build, Multiplayer opens on **Olympus Assault** (6v6). Move right for **Domination** (16v16). Choose **Olympus Assault** in Solo to play against bots offline. The published 0.23.0 client only offers local Assault. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and the **Heavenfall** campaign work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 

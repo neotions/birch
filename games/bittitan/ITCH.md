@@ -57,7 +57,7 @@ checksum and attested build record. These downloads use the public multiplayer
 settings. Temporary Actions artifacts expire after seven days. Promotion uses
 the prerelease, registry and successful workflow run, so retain all three.
 
-For Bit Titans 0.23.0 on Birch 0.8.1, check `version` and `engine_version`
+For Bit Titans 0.23.1 on Birch 0.8.1, check `version` and `engine_version`
 in `bittitan-build.json`. The Windows job reads the engine version from the
 extracted client. The Linux image must match both values before publication.
 GitHub attests the record containing the client SHA-256, server digest and
