@@ -1,8 +1,5 @@
 // The old waterworks carry the upper boulevard. Its open arches let pilots
 // cut underneath to the houses, with a second fight on the tenements above.
-constexpr Color mulberry{.57F, .075F, .16F}, granite{.27F, .25F, .28F},
-    alabaster{.89F, .815F, .68F}, bronze{.68F, .38F, .17F}, bark{.27F, .16F, .125F},
-    fern{.32F, .51F, .095F}, lime{.66F, .79F, .19F}, petal{1.F, .68F, .70F};
 
 float foliage_noise(unsigned seed) {
     return (hash(seed) & 1023u) / 1023.F;

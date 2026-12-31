@@ -1,5 +1,6 @@
 #include "controls_checks.hpp"
 #if defined(_WIN32) || defined(__linux__)
+#include "../shared/identity/identity_provider.hpp"
 #include "arena.hpp"
 #include "basin.hpp"
 #include "birch/ui_components.hpp"
@@ -142,6 +143,53 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
               "private opening map disagrees with terrain or first snapshot");
         std::cout << "PASS private Domination started on " << DominationMatch::map_name(first)
                   << '\n';
+    }
+    const auto checkFeed = [&](Game &game, const char *filename) {
+        const auto draw = [&](bool capture) {
+            auto camera = game.camera();
+            birch::DrawList scene, effects, overlay, foreground;
+            const auto casters = draw_game(game, camera, scene, effects, overlay, foreground,
+                                           renderer.width(), renderer.height());
+            if (capture && !evidence.empty()) {
+                std::filesystem::create_directories(evidence);
+                present(renderer, game, camera, scene, effects, overlay, foreground, false, casters);
+                renderer.capture(evidence / filename);
+            }
+            return overlay.vertices.size();
+        };
+        const auto visible = draw(true);
+        const auto feed = std::exchange(game.match_.feed, {});
+        const auto empty = draw(false);
+        game.match_.feed = feed;
+        check(visible > empty, "replicated feed did not draw on the team HUD");
+    };
+    {
+        auto room = std::make_unique<BasinHost>(BasinHost::AssaultRoom{});
+        Arena mountain(Arena::Layout::assaultView);
+        const auto ticket = room->issue_ticket(1, "Nova").value();
+        const auto invite = birch::identity::encode_opaque_invite({"127.0.0.1", room->port(), ticket});
+        auto pilot = std::make_unique<BasinClient>(mountain, invite);
+        const auto pump = [&] {
+            room->pump();
+            pilot->poll();
+            SDL_Delay(1);
+        };
+        for (int i = 0; i < 300 && !pilot->ready(); ++i)
+            pump();
+        check(pilot->ready(), "Assault feed client admission");
+        auto &world = room->game_;
+        world.grant_points(1, 2, 10, WeaponId::rocketLauncher, Chassis::viper);
+        world.grant_points(3, 4, 5, WeaponId::sniper);
+        world.grant_points(1, Match::parkedLast + 2, 1, WeaponId::ar);
+        for (int i = 0; i < 48 && !pilot->view.match().feed[1].source; ++i)
+            pump();
+        const auto &feed = pilot->view.match().feed;
+        check(feed[0].weapon == WeaponId::sniper && feed[1].destroyed == Chassis::viper &&
+                  feed[1].weapon == WeaponId::rocketLauncher && feed[1].victim == 2,
+              "Assault pilot and vehicle feed or grunt filtering");
+        if (!evidence.empty())
+            upload_arena(renderer, mountain);
+        checkFeed(pilot->view, "assault-kill-feed.bmp");
     }
     auto server = std::make_unique<BasinHost>("127.0.0.1", 0, HarborTime::day, true,
                                               DominationMatch::Map::mountain);
@@ -634,15 +682,7 @@ void DominationControlsCheck::run(birch::Renderer &renderer, stock::PreferencesS
               view.match().feed[1].destroyed == Chassis::goliath &&
               view.player().killCamTicks > 0,
           "ejection credit, kill feed weapon or death camera on client");
-    if (!evidence.empty()) {
-        std::filesystem::create_directories(evidence);
-        auto feedCamera = view.camera();
-        birch::DrawList worldDraw, effects, overlay, foreground;
-        const auto casters = draw_game(view, feedCamera, worldDraw, effects, overlay, foreground,
-                                       renderer.width(), renderer.height());
-        present(renderer, view, feedCamera, worldDraw, effects, overlay, foreground, false, casters);
-        renderer.capture(evidence / "kill-feed.bmp");
-    }
+    checkFeed(view, "kill-feed.bmp");
     // Verify L (Loadout) remains accessible during death camera and Space skips it.
     press(SDL_SCANCODE_L);
     check(keys.menu.page == Screen::loadout, "L did not open loadout during death camera");

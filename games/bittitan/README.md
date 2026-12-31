@@ -1,4 +1,4 @@
-# Bit Titans 0.23.2 on Birch 0.8.1
+# Bit Titans 0.23.4 on Birch 0.8.1
 
 Launch `bittitan.exe` to open **Play**. In the development build, Multiplayer opens on **Olympus Assault** (6v6). Move right for **Domination** (16v16). Choose **Olympus Assault** in Solo to play against bots offline. The published 0.23.0 client only offers local Assault. **Roam**, **Pilot’s Gauntlet**, **Firing Range** and the **Heavenfall** campaign work offline. Scroll vertically to rotate category rows and horizontally to choose a mode within a row. The arrow keys and D-pad follow the same directions. Hover over a mode to preview its scenery. Click, Enter or A opens it. Esc or B goes back.
 
@@ -13,6 +13,41 @@ For a low flank, follow the outer ramps past the gondola and under the dish. Cut
 Each round opens as a storm crosses the ridge. Rain, wind, lightning and the sheltered sound mix follow the match clock. The storm clears and returns on a 110-second cycle. The round keeps its day or night setting.
 
 Run `bittitan.exe --uplink-views DIRECTORY` for the opening flyover, pilot views, clear weather and storms. To refresh just this map’s menu image, convert `map-uplink.bmp` to `games/bittitan/materials/map-uplink.png` at the captured resolution and rebuild. Run `bittitan.exe --map-profile uplink` to sample 240 frames on a fixed daytime orbit during the storm. The times include CPU rendering work and waits. They exclude map creation, uploads and the first 30 frames of warmup.
+
+## Demolition
+
+Choose **Solo → Demolition** to play **Breakers** at a Titan salvage yard on Mars.
+You and five bot pilots face six bots. Everyone respawns. There are no grunts,
+drones, aircraft or online rewards.
+
+Earth attacks first from the south hangar. The amber site is on the west road
+beside the office. The teal site is in the east yard past the covered loading bay.
+The south approach runs downhill past the freight stack. Follow the low ground
+to cross below the tower windows or take the stairs to the upper floor of the
+training building. From the north, the wrecked hauler covers the fork downhill.
+
+Hold **F** or the **right stick button** within the ring for
+five seconds to plant or defuse on foot. Releasing the control or dying cancels
+the action. Every attacker carries a charge. Both sites can be armed at once.
+
+The round starts at **2:30**. The clock stops while any 45-second fuse is
+running. Defusing keeps the site in play. Destroying the first site adds two
+minutes. Destroy both to win the attack, or
+defend at least one until time expires. The teams swap sides for round two.
+At 1–1, either team can plant on the central road west of the tower. The first
+detonation wins. Two minutes of unarmed overtime without a winner ends in a draw.
+
+Earn **20 points in one life** to call a ground Titan. A pilot kill, plant or
+defuse gives five points each. Death clears the meter and keeps your match
+points. Press **T**, choose a Titan, aim at open ground and confirm with **Fire**.
+A rejected landing keeps your points. Hold **F** to board or dismount. Viper
+is excluded because its core launches drones. Titans can patrol the roads.
+Dismount to plant, defuse or take the stairs to the upper windows.
+
+Run `bittitan.exe --breakers-check` for road elevation and traversal, bot routes,
+match rules and the Titan streak.
+`bittitan.exe --breakers-views DIRECTORY` captures the menu backdrop, pilot views
+and a top-down projection of the arena mesh in `breakers-plan.bmp`.
 
 ## Pilot heroes
 

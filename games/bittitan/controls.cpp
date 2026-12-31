@@ -279,10 +279,11 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
         if (code == SDL_SCANCODE_L || code == SDL_SCANCODE_T) {
             if (code == SDL_SCANCODE_T &&
                 (game.match().pilot_only() || !state.ready || state.owns() ||
-                 game.player().armor <= 0))
+                 game.player().armor <= 0 ||
+                 (game.match().demolition() && game.match().bombs.intermission)))
                 return;
             menu.titanPoints = state.meter;
-            menu.cancelTitan = game.match().ground_only() ? TitanClass::walkers : int(TitanClass::vehicles.size());
+            menu.cancelTitan = int(titan_cards(game.match()).size());
             if (code == SDL_SCANCODE_L)
                 menu.edit_loadout(game.match());
             else {
@@ -309,7 +310,8 @@ void Controls::key(Key code, bool down, Game &game, Sound &sound) {
             pending.skipCam = true;
         return;
     } else if (code == SDL_SCANCODE_TAB) {
-        if (game.in_first_light() || game.assault_state() || game.gauntlet() || game.mission().olympus() || game.superflat())
+        if (game.in_first_light() || game.assault_state() || game.match().demolition() ||
+            game.gauntlet() || game.mission().olympus() || game.superflat())
             return;
         menu.preview = -1;
         menu.open(menu.page == Screen::deploy ? Screen::play : Screen::deploy);
@@ -436,7 +438,8 @@ Input Controls::match_input(const Game &game) {
     if (!game.team_match() && menu.preview < 0)
         return intent;
     const auto &seat = game.match().roster[game.match().local];
-    if (std::exchange(menu.switchTeam, false) && game.domination() && game.match().live())
+    if (std::exchange(menu.switchTeam, false) && game.domination() && game.match().live() &&
+        !game.match().demolition())
         return {.switchTeam = true};
     // Always send a confirmation once. A queued kit may now be eligible at spawn.
     intent.loadout = menu.submit;

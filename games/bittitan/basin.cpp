@@ -23,7 +23,7 @@ constexpr unsigned partySize = 5, dominationProtocol = 0x42547c;
 constexpr VisitId downtownVisit{11, 5};
 constexpr unsigned protocol = 0x425479;
 constexpr VisitId assaultVisit{11, 6};
-constexpr unsigned assaultProtocol = 0x42547d;
+constexpr unsigned assaultProtocol = 0x42547e;
 VisitId visit_for(const Game &game) {
     return game.assault_state() ? assaultVisit : game.domination() ? downtownVisit : basinVisit;
 }
@@ -703,6 +703,8 @@ namespace {
 Arena::Layout host_layout(Match::Map map) {
     using Layout = Arena::Layout;
     switch (map) {
+    case Match::Map::breakers:
+        throw std::invalid_argument("Breakers is a standalone match");
     case Match::Map::uplink:
         return Layout::uplinkHost;
     case Match::Map::olympus:
@@ -1217,6 +1219,7 @@ GameSnapshotWire BasinHost::snapshot(SessionId id) {
             write_assault(pub, game_, int(actor));
         } else
             write_match(pub, game_.match_, int(actor));
+        write_team_feed(pub, game_.match_);
         write_team_actors(pub, own, game_.match_, int(actor), game_.squad_);
         write_doubles(pub, game_);
     } else {
@@ -1679,6 +1682,7 @@ void BasinClient::apply(const GameSnapshotWire &snapshot) {
                 read_assault(pub, view.match_, *view.assault_, view.tick_, view.arena_->physics());
         } else
             read_match(pub, view.match_);
+        read_team_feed(pub, view.match_);
         critical = read_team_actors(pub, own, view.match_, view.allies_, allies,
                                     view.tick_ - previousTick, previousMap, previousRound);
         own.datum = pub.datum;

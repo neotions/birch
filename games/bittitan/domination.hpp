@@ -99,12 +99,14 @@ struct DominationMatch {
         heavenfall = 3,
         fissure = 4,
         olympus = 5,
-        uplink = 6
+        uplink = 6,
+        breakers = 7 // Standalone only. Excluded from the network map table.
     };
     static constexpr unsigned mapCount = 7;
     static constexpr std::array rotation{Map::downtown, Map::eden};
     static constexpr int capacity(Map map) {
-        return map == Map::uplink       ? uplink::pilots
+        return map == Map::breakers     ? breakers::pilots
+               : map == Map::uplink     ? uplink::pilots
                : map == Map::heavenfall ? orbital::pilots
                                         : seats;
     }
@@ -115,6 +117,7 @@ struct DominationMatch {
     bool mini_deathmatch() const {
         return map == Map::uplink;
     }
+    bool demolition() const { return map == Map::breakers; }
     bool pilot_only() const {
         return mini_deathmatch();
     }
@@ -125,7 +128,7 @@ struct DominationMatch {
         return mini_deathmatch() ? uplink::matchDuration : stationDuration;
     }
     bool ground_only() const {
-        return station() || map == Map::olympus || pilot_only();
+        return station() || map == Map::olympus || pilot_only() || demolition();
     }
     int active_seats() const {
         return capacity(map);
@@ -134,10 +137,10 @@ struct DominationMatch {
         return ground_only() ? 0 : gruntCount;
     }
     int score_limit() const {
-        return mini_deathmatch() ? uplink::scoreLimit : station() ? 400 : target;
+        return demolition() ? 2 : mini_deathmatch() ? uplink::scoreLimit : station() ? 400 : target;
     }
     static constexpr Map next_map(Map current) {
-        if (current == Map::heavenfall || current == Map::uplink)
+        if (current == Map::heavenfall || current == Map::uplink || current == Map::breakers)
             return current;
         for (size_t i = 0; i < rotation.size(); ++i)
             if (rotation[i] == current)
@@ -146,7 +149,8 @@ struct DominationMatch {
         return Map::eden;
     }
     static constexpr std::string_view map_name(Map current) {
-        return current == Map::uplink       ? "Uplink"
+        return current == Map::breakers     ? "Breakers"
+               : current == Map::uplink     ? "Uplink"
                : current == Map::olympus    ? "Olympus"
                : current == Map::heavenfall ? "Heavenfall"
                : current == Map::fissure    ? "Fissure"
@@ -155,6 +159,8 @@ struct DominationMatch {
                                             : "Downtown";
     }
     static constexpr Vec3 flag(int index, Map map = Map::downtown) {
+        if (map == Map::breakers)
+            return breakers::sites[index < 2 ? index : 2];
         if (map == Map::uplink)
             return uplink::objectives[index];
         if (map == Map::olympus)
@@ -285,6 +291,7 @@ struct DominationMatch {
     int localEquipTicks{}; // Owner snapshot only. The host rechecks at confirmation.
     std::array<Flag, flagCount> flags{};
     std::array<int, 2> score{};
+    breakers::Round bombs{};
     // One room can host many rounds. Only the simulation advances this clock.
     enum class Stage : unsigned { waiting, lobby, opening, live, results };
     static constexpr int equipWindow = 15 * 60;
@@ -322,6 +329,8 @@ struct DominationMatch {
         return featured ? map : next_map(map);
     }
     std::string_view mode_name(bool next = false) const {
+        if (demolition())
+            return "Demolition";
         if (mini_deathmatch())
             return "Death Match Mini";
         return (deathmatch != (next && featured)) ? "Team Deathmatch" : "Domination";
@@ -355,15 +364,17 @@ struct DominationMatch {
                 if (f.owner >= 0)
                     ++score[f.owner];
         const bool timeout = timed_match() && elapsed >= match_duration();
-        if ((timeout || std::max(score[0], score[1]) >= score_limit()) && score[0] != score[1]) {
-            winner = score[0] > score[1] ? 0 : 1;
-            stage = Stage::results;
-            remaining = online ? lobbyTicks : 0;
-            for (int id = 1; id <= active_seats(); ++id) {
-                auto &s = roster[id];
-                s.participated = s.human && s.ready && !s.spawn.joining();
-                standings[id] = {s.name, s.kills, s.deaths, s.captures};
-            }
+        if ((timeout || std::max(score[0], score[1]) >= score_limit()) && score[0] != score[1])
+            finish_match(score[0] > score[1] ? 0 : 1);
+    }
+    void finish_match(int winningTeam) {
+        winner = winningTeam;
+        stage = Stage::results;
+        remaining = online ? lobbyTicks : 0;
+        for (int id = 1; id <= active_seats(); ++id) {
+            auto &s = roster[id];
+            s.participated = s.human && s.ready && !s.spawn.joining();
+            standings[id] = {s.name, s.kills, s.deaths, s.captures};
         }
     }
 };

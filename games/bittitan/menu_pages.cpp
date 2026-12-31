@@ -389,6 +389,7 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     };
 
     if (page == Screen::titan) {
+        const auto vehicles = titan_cards(game.match());
         const bool ready = titanPoints == Match::cost;
         sheet.begin(ui, "Titan",
                     focus == cancelTitan ? "Cancel"sv : TitanClass{vehicles[focus]}.kit().name,
@@ -410,16 +411,16 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     }
 
     const auto &match = game.match();
-    const bool inMatch = match_menu();
+    const bool inMatch = match_menu() || match.demolition();
     const auto name = onlineAssault ? "Olympus Assault"sv
-                      : (online || soloMatch) ? match.mode_name() : "Paused"sv;
+                      : (online || inMatch) ? match.mode_name() : "Paused"sv;
     const auto action = [&](int i) {
         if (online && onlineAssault)
             return assaultLabels[i];
         if (practice_row(i))
             return "Change hero"sv;
         if (grenade_row(i)) {
-            if (game.assault_state())
+            if (game.assault_state() || match.demolition())
                 return "Edit loadout"sv;
             constexpr std::array labels{"Grenade   /   Frag"sv, "Grenade   /   Smoke"sv,
                                         "Grenade   /   EMP"sv, "Grenade   /   Sticky"sv};
@@ -442,7 +443,8 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
     const auto location = onlineAssault ? "Olympus"sv
                           : inMatch     ? Match::map_name(match.map)
                                         : current_location(game);
-    const auto context = soloMatch         ? "Solo   /   4 vs 4"sv
+    const auto context = match.demolition() ? "Solo   /   6 vs 6"sv
+                         : soloMatch         ? "Solo   /   4 vs 4"sv
                          : !online         ? "Solo"sv
                          : onlineAssault   ? "Multiplayer   /   6 vs 6"sv
                          : !downtown       ? "Multiplayer"sv
@@ -453,10 +455,8 @@ void PauseMenu::draw_pages(DrawList &ui, const birch::Renderer &r, const Game &g
         row(i, action(i), i == 0 ? cancel : i == 1 && !keys.pad ? "K"sv : ""sv);
     if (inMatch && !onlineAssault) {
         for (int side = 0; side < 2; ++side) {
-            const auto faction =
-                (match.station() || match.map == Match::Map::olympus || match.mini_deathmatch())
-                    ? (side ? "Mars" : "Earth")
-                    : (side ? "Red team" : "Blue team");
+            const auto faction = match.ground_only() ? (side ? "Mars" : "Earth")
+                                                     : (side ? "Red team" : "Blue team");
             const bool ours = match.local > 0 && Match::team(match.local) == side;
             field(side, std::string(faction) + (ours ? " (you)" : ""),
                   std::to_string(match.score[side]) + "   /   " +

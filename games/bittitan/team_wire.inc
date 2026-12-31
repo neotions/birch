@@ -211,6 +211,32 @@ void read_team_pose(Reader &r, Player &p, int ticks) {
     }
 }
 
+// Every team mode sends this block after its objectives, before the roster.
+// Keep the original Domination byte order, including during round results.
+void write_team_feed(Writer &w, const Match &m) {
+    // Split the points byte between the award and the chassis at impact.
+    static_assert(deploymentCount <= 16);
+    for (const auto &event : m.feed) {
+        w.word(unsigned(event.source) | unsigned(event.victim) << 8 | unsigned(event.value) << 16 |
+               unsigned(event.destroyed) << 20 | unsigned(event.weapon) << 24);
+        w.word(event.tick);
+    }
+}
+void read_team_feed(Reader &r, Match &m) {
+    for (auto &e : m.feed) {
+        const auto bits = r.word();
+        const unsigned weapon = bits >> 24;
+        const unsigned chassis = (bits >> 20) & 15;
+        Reader::require(weapon < weaponCount && chassis < deploymentCount);
+        e = {int(bits & 255), int((bits >> 8) & 255), int((bits >> 16) & 15),
+             int(r.word(INT_MAX)), static_cast<WeaponId>(weapon), static_cast<Chassis>(chassis)};
+        Reader::require(e.source <= Match::lastActor && e.victim <= Match::pistonKill &&
+                        !Match::grunt(e.victim) && e.value <= 10 &&
+                        (e.value == 10 || e.destroyed == Chassis::pilot) &&
+                        (e.source ? e.victim > 0 : !e.victim && !e.value && !e.tick && !weapon));
+    }
+}
+
 void write_team_actors(Writer &w, Writer &own, const Match &m, int local,
                        const std::map<std::uint64_t, SquadMember> &actors) {
     const int pilotCount = w.assaultRoom ? assault::MatchState::pilots : m.active_seats();

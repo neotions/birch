@@ -6,7 +6,7 @@ Every player-facing Bit Titans and Dangerous Cavern release needs versioned patc
 
 1. Run `butler status neotions/bit-titans:windows` or `butler status neotions/dangerous-cavern:windows`. Record the last completed version, channel and build ID. Compare the candidate with that player build, including changes since any intervening prereleases.
 2. Save the draft in `games/<game>/patch-notes/<version>.md` using the game's directory and version. Start with what players can do, where to find it and any update or multiplayer requirements. Include meaningful fixes, balance values and known limitations. Keep spoilers, internal diagnostics and private server data out of the post.
-3. Check each claim against the candidate and its tests. Match the version in the title, executable, package and build record. Review the draft before the release push so copy edits do not require a second binary build. See the [Bit Titans 0.23.2 draft](../games/bittitan/patch-notes/0.23.2.md).
+3. Check each claim against the candidate and its tests. Match the version in the title, executable, package and build record. Review the draft before the release push so copy edits do not require a second binary build. See the [Bit Titans 0.23.4 draft](../games/bittitan/patch-notes/0.23.4.md).
 
 ## When publishing
 

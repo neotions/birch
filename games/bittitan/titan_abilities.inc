@@ -113,6 +113,8 @@ std::array<float, 4> Game::strike_bounds() const {
         return {-22.9F, 22.9F, -30.5F, 27.9F};
     if (assault_)
         return {-85.F, 425.F, -1255.F, 1005.F};
+    if (arena_->breakers())
+        return {-breakers::halfWidth, breakers::halfWidth, -breakers::halfLength, breakers::halfLength};
     if (arena_->olympus())
         return {-30.F, 240.F, -212.F, 440.F};
     if (arena_->fissure())
@@ -134,7 +136,7 @@ std::optional<Vec3> Game::strike_site(float x,float z,const Player* caller) cons
     if (arena_->eden() && source.chassis == Chassis::heavy && eden::garden(source.feet) &&
         eden::radial({x, 0, z}) < 1.F)
         return Vec3{x, .08F, z};
-    if (assault_ && !arena_->inside({x, 0, z}, 0))
+    if ((assault_ || arena_->breakers()) && !arena_->inside({x, 0, z}, 0))
         return {};
     const float sky = arena_->olympus() || assault_ ? 1350.F : 550.F;
     const auto hit = arena_->physics().raycast({x, sky, z}, {0, -sky - 50.F, 0});

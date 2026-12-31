@@ -1,6 +1,11 @@
 #include "arena.hpp"
 #include "game.hpp"
 #include "assault.hpp"
+#include "breakers.hpp"
+#include "eden.hpp"
+#include "fissure.hpp"
+#include "heavenfall.hpp"
+#include "uplink.hpp"
 #include "gauntlet.hpp"
 #include "olympus_materials.hpp"
 #include "olympus_depot.hpp"
@@ -868,6 +873,10 @@ Arena::Arena(Layout layout)
         return;
     }
     if (basin_) {
+        if (breakers()) {
+            build_breakers();
+            return;
+        }
         if (uplink()) {
             build_uplink(layout == Layout::uplink);
             return;
@@ -1240,6 +1249,56 @@ std::span<const Vec3> Arena::positions(int sector) {
         return cut;
     return relay;
 }
+bool Arena::inside(birch::Vec3 p, float margin) const {
+    if (assault())
+        return p.z > -1255 + margin && p.z < 1005 - margin && p.x > -85 + margin &&
+               p.x < assault_east(p.z) - margin;
+    if (olympus())
+        return std::max(std::abs(p.x), std::abs(p.z)) < olympusExtent - margin;
+    if (fissure())
+        return fissure::in_bounds(p, margin, true);
+    if (breakers())
+        return breakers::inside(p, margin);
+    if (uplink())
+        return std::abs(p.x) < uplink::halfLength - margin &&
+               std::abs(p.z) < uplink::halfWidth - margin;
+    if (heavenfall() || first_light())
+        return std::abs(p.x) < orbital::halfLength - margin &&
+               std::abs(p.z) < orbital::halfWidth - margin;
+    return std::max(std::abs(p.x), std::abs(p.z)) < (eden()      ? eden::flightLimit
+                                                     : downtown_ ? downtownExtent
+                                                     : range_    ? rangeExtent
+                                                                 : extent) -
+                                                        margin;
+}
+
+float Arena::ground(float x, float z) const {
+    if (breakers())
+        return breakers::ground(x, z);
+    if (first_light())
+        return 0.F; // The road continues beneath the bridge. Raised decks have their own collision.
+    if (assault())
+        return bittitan::assault::surface(x, z);
+    if (uplink())
+        return uplink::ground(x, z);
+    if (olympus())
+        return olympus_height(x, z);
+    if (fissure())
+        return fissure::ground(x, z);
+    if (heavenfall())
+        return orbital::ground(x, z);
+    if (eden())
+        return eden_ground(x, z);
+    if (mountain_)
+        return mountain_height(x, z);
+    if (downtown_)
+        return downtown_ground(x, z);
+    if (!basin_ || x >= quayX)
+        return 0.F;
+    const float offset = std::abs(std::remainder(z, spacing));
+    return x >= -653.F && offset <= 39.F ? 0.F : -1.6F;
+}
+
 bool Arena::on_deck(Vec3 feet, float radius) noexcept {
     return std::abs(feet.x) < 23.F - radius && feet.z < 28.F - radius && feet.z > -138.F + radius;
 }

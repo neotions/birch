@@ -1846,4 +1846,5 @@ bool run_game_checks() {
     std::cout << "PASS weapon rebalance, Pistol, semi-auto triggers, and Firing Range checks\n";
     return true;
 }
+#include "breakers_checks.inc"
 } // namespace bittitan

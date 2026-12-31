@@ -1,8 +1,5 @@
 // The track bed was driven down when the ring cracked. The concourse still
 // carries heavy traffic above it, with a clear space between the two floors.
-constexpr Color travertine{.83F, .77F, .66F}, ivory{.96F, .93F, .86F}, copper{.63F, .36F, .19F},
-    lacquer{.38F, .115F, .09F}, soot{.078F, .083F, .106F}, deepBlue{.075F, .16F, .23F},
-    tungsten{1.F, .69F, .31F}, apricot{1.F, .52F, .23F}, tram{1.F, .64F, .055F};
 
 void ribbon(Block &b, Vec3 a, Vec3 end, float width, Color paint) {
     const auto side = normalized(cross(end - a, up)) * (width * .5F);
@@ -10,7 +7,7 @@ void ribbon(Block &b, Vec3 a, Vec3 end, float width, Color paint) {
 }
 
 // Unlike a solid terrain ramp, a bridge has a walkable underside passage.
-void span_deck(Block &b, Vec3 a, Vec3 end, float width, float thick, Color c, bool steps = false) {
+void span_deck(Block &b, Vec3 a, Vec3 end, float width, float thick, Color c, bool steps) {
     const auto side = normalized(cross(end - a, up)) * (width * .5F);
     const auto down = up * thick;
     b.quad(a + side, end + side, end - side, a - side, c, c, true, !steps);
@@ -34,7 +31,7 @@ void span_deck(Block &b, Vec3 a, Vec3 end, float width, float thick, Color c, bo
         }
     }
 }
-void baluster(Block &b, Vec3 a, Vec3 end, Color metal = copper) {
+void baluster(Block &b, Vec3 a, Vec3 end, Color metal) {
     b.bar(a + up * .15F, end + up * .15F, .28F, metal, true);
     b.bar(a + up * 1.1F, end + up * 1.1F, .135F, metal, true);
     b.bar(a + up * .99F, end + up * .99F, .06F, honey);

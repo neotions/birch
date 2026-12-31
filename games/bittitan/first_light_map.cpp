@@ -1,7 +1,12 @@
+#include "first_light_delivery.hpp"
+#include "habitat_geometry.hpp"
+
+namespace bittitan {
+using namespace map_geometry;
+
 // Heaven, on the morning of the first volley. The concourse sits a floor above the
 // evacuation road. Keeping each district as a section lets the street and bridge
 // share collision without submitting the entire ring to every shadow cascade.
-namespace {
 namespace haven::arrival {
 constexpr Color railBlue{.065F, .165F, .235F}, signal{1.F, .51F, .09F}, laneBlue{.12F, .49F, .71F},
     safety{.89F, .235F, .084F};
@@ -178,7 +183,6 @@ void parcel_lifts(Block &b) {
 #include "first_light_transfer.inc"
 #include "first_light_yards.inc"
 } // namespace haven::arrival
-} // namespace
 
 void Arena::build_first_light() {
     int index = 0;
@@ -287,3 +291,5 @@ void outer_ring::draw_spans(birch::DrawList &scene, int strike) {
         }
     }
 }
+
+} // namespace bittitan

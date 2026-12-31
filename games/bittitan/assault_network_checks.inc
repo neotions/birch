@@ -63,6 +63,27 @@ void check_assault_network() {
             !arrived(tank.blastRadius, tank.blastScale) || !arrived(90.F, 7.F))
             throw std::runtime_error("Assault tank destruction or burst snapshot");
     }
+    // Exercise normal combat credit on the host, then check both perspectives.
+    const int source = a->view.local_pilot(), victim = b->view.local_pilot();
+    auto &shooter = world.squad_.at(source);
+    auto &target = world.squad_.at(victim);
+    target.player.shieldTicks = 0;
+    const int fired = world.tick();
+    world.exchange(shooter);
+    world.hit_player(target, 5000.F, ShotKind::ray, true, 0, {1, 0, 0}, WeaponId::sniper);
+    world.exchange(shooter);
+    const auto receivedKill = [&](const Game &game) {
+        return std::ranges::any_of(game.match().feed, [&](const auto &kill) {
+            return kill.source == source && kill.victim == victim && kill.tick == fired &&
+                   kill.weapon == WeaponId::sniper && kill.destroyed == Chassis::pilot;
+        });
+    };
+    if (target.player.armor > 0 || !receivedKill(world))
+        throw std::runtime_error("Assault pilot kill missing from host feed");
+    for (int i = 0; i < 48 && (!receivedKill(a->view) || !receivedKill(b->view)); ++i)
+        pump();
+    if (!receivedKill(a->view) || !receivedKill(b->view))
+        throw std::runtime_error("Assault kill feed missing on attacker or victim client");
     // Finish the round on the same sockets after receiving both blast formats.
     world.assault_->stage = 6;
     world.assault_->line = 0;
@@ -81,7 +102,7 @@ void check_assault_network() {
         pump();
     for (const auto *client : {a.get(), b.get()}) {
         const auto &view = client->view;
-        if (view.phase() != Phase::active || view.match().round != round + 1 ||
+        if (view.phase() != Phase::active || view.match().round != round + 1 || receivedKill(view) ||
             view.assault_state()->stage != 0 || view.assault_state()->targets.front().hp <= 0 ||
             view.match().roster[a->view.local_pilot()].next.primary != 7 ||
             view.match().roster[b->view.local_pilot()].next.primary != 1)
@@ -92,7 +113,7 @@ void check_assault_network() {
             throw std::runtime_error("Assault capacity");
     if (host->issue_ticket(13, "Extra"))
         throw std::runtime_error("Assault overbooked");
-    std::cout << "PASS Assault two clients, objective clock, remote positions, kits, results, "
+    std::cout << "PASS Assault two clients, objective clock, remote positions, kits, kill feed, results, "
                  "restart and capacity "
               << a->publicBytes << "/" << a->privateBytes << std::endl;
 }

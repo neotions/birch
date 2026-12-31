@@ -14,6 +14,10 @@ void Game::retire_actor(int id) {
     squad_.erase(it);
 }
 float Game::pilot_heading(int id, Vec3 feet) const {
+    if (arena_->breakers()) {
+        const auto approach = feet.z > 0 ? breakers::at(127, 239) : breakers::at(136, 112);
+        return std::atan2(approach.x - feet.x, feet.z - approach.z);
+    }
     const float side = Match::team(id) ? 1.F : -1.F;
     if (arena_->olympus() && id >= 1 && id <= Match::seats &&
         length(feet - olympus::spawn(id)) < 1.F) {
@@ -114,6 +118,13 @@ void Game::spawn_actor(int id, Chassis type, Vec3 feet) {
 #include "grunt_packs.inc"
 
 Vec3 Game::home_pad(int id) const {
+    if (match_.demolition()) {
+        const auto &d = match_.bombs;
+        const int side = d.overtime() ? Match::team(id) : int(Match::team(id) != d.attacker);
+        // Face the gap between the office and freight stack on the opening run.
+        constexpr std::array pads{2, 1, 0, 5, 4, 3};
+        return breakers::spawn(side, pads[(id - 1) / 2]);
+    }
     const float side = Match::team(id) ? 1.F : -1.F;
     if (arena_->uplink()) {
         const int myTeam = Match::team(id);
@@ -384,7 +395,7 @@ void Game::grant_points(int id, int victim, int value, WeaponId weapon, Chassis 
         award.baseXP = baseXP[kind];
     }
     // Match points belong to the seat, even when the pilot changes bodies.
-    if (victim && match_.deathmatch && match_.live())
+    if (victim && match_.deathmatch && !match_.demolition() && match_.live())
         match_.score[Match::team(id)] += value;
     s.points += value;
     record_award(s.awards, award);
@@ -392,7 +403,8 @@ void Game::grant_points(int id, int victim, int value, WeaponId weapon, Chassis 
         ++s.kills;
     else
         ++s.captures;
-    if (!match_.pilot_only() && !s.owns() && id <= Match::seats)
+    if (!match_.pilot_only() && !s.owns() && id <= Match::seats &&
+        !(match_.demolition() && s.respawn))
         s.meter = std::min(Match::cost, s.meter + value);
 }
 bool Game::in_capture_ring(const Player &p, int k) const {
@@ -487,7 +499,7 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
             const float probeTop = std::max(p.feet.y, expected) + 3.5F;
             auto ground = arena_->physics().raycast({at.x, probeTop, at.z}, {0, -450, 0});
             if (!ground || ground->normal.y < minNormal ||
-                std::abs(ground->position.y - expected) > 1.8F)
+                std::abs(ground->position.y - expected) > (arena_->breakers() ? .2F : 1.8F))
                 continue;
             at = ground->position;
             // In the station walkers descend from local gantries. Sweep the full body
@@ -508,7 +520,7 @@ std::optional<Vec3> Game::drop_site(Chassis type, const Player &p) const {
         for (const auto &[key, other] : squad_)
             if (blocks(other.player))
                 clear = false;
-        if (!assault_)
+        if (!assault_ && !arena_->breakers())
             for (const auto &[key, other] : allies_)
                 if (blocks(other))
                     clear = false;
@@ -734,6 +746,7 @@ void Game::step_control(int id) {
         if (TitanClass{Chassis(deploy)}.valid() && seat.can_call()) {
             const auto type = Chassis(deploy);
             if (match_.pilot_only() || (match_.ground_only() && is_aircraft(type)) ||
+                (match_.demolition() && type == Chassis::viper) ||
                 (type == Chassis::goliath && !match_.goliath_available())) {
                 seat.rejected = 90;
                 return;
@@ -1129,6 +1142,13 @@ std::optional<Vec3> Game::bot_deployment(int id, Input &in, bool canOrder) {
     if (seat.drop)
         return seat.landing;
     if (canOrder && !match_.pilot_only() && seat.can_call() && !seat.rejected) {
+        if (match_.demolition()) {
+            const auto &p = squad_.at(id).player;
+            // Find open ground before committing a bot to a drop. Horizontal
+            // sights usually hit the perimeter or a factory wall on this map.
+            if (p.pitch > -.10F || p.pitch < -.36F)
+                return {};
+        }
         constexpr auto options = TitanClass::botChoices;
         const int group = (id - 1) / 2;
         auto choice = match_.ground_only() ? TitanClass::vehicles[group % TitanClass::walkers]
@@ -1320,6 +1340,7 @@ Input Game::bot_input(int id) {
     const auto flagPos = match_.flag_pos(flag);
     const auto toFlag = horizontal(flagPos - p.feet);
     const bool holding = onTask && !match_.station() && !match_.mini_deathmatch() &&
+                         !match_.demolition() &&
                          lengthSquared(toFlag) < 11.F * 11.F &&
                          std::abs(flagPos.y - p.feet.y) < 4.5F;
     const auto &hit = p.incoming.front();
@@ -1378,8 +1399,14 @@ Input Game::bot_input(int id) {
         const auto offset = horizontal(target.lastSeen - p.feet);
         goal = lengthSquared(offset) > 25.F ? target.lastSeen : p.feet;
     }
+    if (match_.demolition() && onTask)
+        goal = breakers_goal(id, i, locked);
     const auto path = horizontal(goal - p.feet);
     Vec3 aim = path;
+    if (match_.demolition() && lengthSquared(path) < .25F) {
+        const float side = pilotSpawns_[id].feet.z > 0 ? 1.F : -1.F;
+        aim = {std::sin(float(tick_ % 480) * .013F + float(id)), 0, -side};
+    }
     if (holding) {
         const float scan = .56F * std::sin(tick_ * .026F + id * 2.4F);
         aim = grunt ? normalized(horizontal(goal - flagPos)) + Vec3{0, 0, scan}
@@ -1460,6 +1487,8 @@ Input Game::bot_input(int id) {
     }
     float yaw = std::atan2(aim.x, -aim.z);
     float pitch = std::atan2(aim.y, std::max(.1F, length(horizontal(aim))));
+    if (match_.demolition() && !locked && seat.can_call() && !seat.rejected)
+        pitch = -.21F;
     const bool aimingPilot = locked && pilot;
     if (aimingPilot) {
         // Smooth angular error in radians. Vary it by seat and simulation time
@@ -1495,9 +1524,9 @@ Input Game::bot_input(int id) {
             i.lift = std::clamp((cruiseAlt - p.feet.y) * .04F, -1.F, 1.F);
         }
     } else {
-        Vec3 way = length(path) > (liftLane || match_.mini_deathmatch() ? .24F : boarding || seat.drop ? 3.2F : 1.7F)
-                       ? path
-                       : Vec3{};
+        const bool precise = liftLane || match_.mini_deathmatch() || (match_.demolition() && onTask);
+        Vec3 way = length(path) > (precise ? .24F : boarding || seat.drop ? 3.2F : 1.7F)
+                       ? path : Vec3{};
         if (arena_->downtown() && onTask && std::abs(path.x) > 32.F &&
             std::abs(path.z) > (grunt ? 11.F : 26.F)) {
             // Follow the district's N-S and E-W avenues between tiers rather than
@@ -1535,7 +1564,9 @@ Input Game::bot_input(int id) {
         const bool incomingBurst =
             aimingPilot && enemy->muzzleFlash &&
             dot(look(enemy->yaw, enemy->pitch), normalized(eye - target.lastSeen)) > .96F;
-        const bool defending = pilot && !boarding && !seat.drop && !liftLane &&
+        const bool rushing = match_.demolition() && group % 3 == 1 && onTask &&
+                             lengthSquared(path) < 10.F * 10.F;
+        const bool defending = pilot && !boarding && !seat.drop && !liftLane && !rushing &&
                                (underFire || incomingBurst || tick_ < bot.reconsider);
         if (defending) {
             // Commit to one short move unless hit from a different direction.
@@ -1550,7 +1581,7 @@ Input Game::bot_input(int id) {
             }
             const auto step = horizontal(bot.refuge - p.feet);
             drive = lengthSquared(step) > .16F ? normalized(step) : Vec3{};
-        } else if (onTask && (locked || underFire)) {
+        } else if (onTask && !rushing && (locked || underFire)) {
             const int phase = (tick_ + id * 37) % 144;
             if (phase % 72 < 41 || underFire) {
                 const auto dodge = screen_right(yaw) * (phase < 72 ? 1.F : -1.F);
@@ -1743,6 +1774,8 @@ void Game::step_domination() {
         }
         if (!grunt) {
             step_control(id);
+            if (match_.demolition())
+                use_station(id);
             auto &bot = bots_[id];
             const auto &p = slot.player;
             if (bot.humanInput != human)
@@ -1769,7 +1802,9 @@ void Game::step_domination() {
     if (arena_->olympus())
         sync_olympus_hoists(true);
     step_match_combat();
-    if (match_.deathmatch)
+    if (match_.demolition())
+        update_bombs();
+    else if (match_.deathmatch)
         match_.score_tick();
     else {
         capture_flags();

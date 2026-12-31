@@ -17,7 +17,7 @@
 | Bit Titans multiplayer capacity and room routing | [Dedicated matchmaking service and deployment plan](research/bittitan/MULTIPLAYER_SCALING.md) |
 | Bit Titans aiming, recoil, shot timing and range drills | [FPS Bible](FPS_BIBLE.md) |
 | Bit Titans heavy reinforcements | [Piston and Mule design proposal](research/bittitan/PISTON_AND_MULE.md) |
-| Player release notes and itch.io devlogs | [Patch notes checklist](PATCH_NOTES.md) · [Bit Titans 0.23.2](../games/bittitan/patch-notes/0.23.2.md) |
+| Player release notes and itch.io devlogs | [Patch notes checklist](PATCH_NOTES.md) · [Bit Titans 0.23.4](../games/bittitan/patch-notes/0.23.4.md) |
 | How to build, run, or package | [Development](DEVELOPMENT.md), [native playtest](NATIVE_WORLD_PLAYTEST.md), [packaging](PACKAGING.md) |
 | What was actually tested | [Testing](TESTING.md), [platform records](CROSS_PLATFORM.md), release notes below |
 | Dangerous Cavern Windows publishing and server upgrades | [Butler deployment guide](DANGEROUS_CAVERNS_DEPLOYMENT.md) |

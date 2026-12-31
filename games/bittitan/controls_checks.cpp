@@ -209,6 +209,16 @@ void ControlReplay::check_start_menu() {
                preview.blurRegions.back().fadeRight &&
                preview.blurRegions.back().x + preview.blurRegions.back().w == renderer.width(),
            "title backdrop stays blurred on the left before fading to sharp");
+    pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+    tick();
+    menu.update(renderer, prefs.current.settings, game, .16);
+    const auto fourth = layout.box(Card::demolition);
+    expect(menu.card_focus() == Card::demolition && menu.at_start() &&
+               map_image("Breakers") && startPreview().backdrop == map_image("Breakers") &&
+               layout.x + (fourth.left + fourth.width) * layout.s <= layout.w,
+           "Solo wraps to a visible Demolition card with the Breakers preview");
+    pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    tick();
     scroll(-1);
     pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);
     tick();
@@ -466,6 +476,19 @@ void ControlReplay::check_start_menu() {
            "Uplink should launch locally without a public join request");
     menu.startMini = false;
     menu.open_start();
+    click(Card::demolition);
+    expect(menu.startDemolition && menu.page == Screen::play && !menu.startMini && !menu.online &&
+               menu.request == PauseMenu::Request::none && menu.profileRequest.empty(),
+           "Breakers must launch standalone without a public join or login");
+    menu.startDemolition = false;
+    menu.inStandalone = true;
+    menu.ask_leave();
+    pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    pad(SDL_GAMEPAD_BUTTON_SOUTH);
+    tick();
+    expect(menu.at_start() && menu.request == PauseMenu::Request::none,
+           "Leaving standalone results should return to title without a disconnect request");
+    menu.inStandalone = false;
     menu.accountName = "Scout";
     click(Card::assault);
     expect(menu.onlineAssault && menu.request == PauseMenu::Request::discord && !menu.startAssault,

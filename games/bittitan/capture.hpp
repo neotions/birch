@@ -21,6 +21,7 @@ void check_first_light();
 void capture_first_light(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_heavenfall(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_uplink(birch::Renderer &renderer, const std::filesystem::path &out);
+void capture_breakers(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_fissure(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_assault(birch::Renderer &renderer, const std::filesystem::path &out);
 void capture_olympus(birch::Renderer &renderer, const std::filesystem::path &out);

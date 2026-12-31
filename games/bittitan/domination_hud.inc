@@ -363,6 +363,58 @@ struct RadarLayout {
     }
 };
 
+// The floor rings, radar and score strip share the west/east equipment colors.
+constexpr std::array siteColors{Color{1.F, .65F, .12F}, Color{.14F, 1.F, .86F},
+                                Color{.96F, .94F, .86F}};
+
+void site_symbol(DrawList &d, Vec3 point, int index, const breakers::Site &site, float radius) {
+    const auto diamond = [&](float r, Color ink) {
+        const Vec3 x{r, 0, 0}, y{0, r, 0};
+        tri(d, point - x, point - y, point + x, ink);
+        tri(d, point + x, point + y, point - x, ink);
+    };
+    diamond(radius + 1.5F, rubber);
+    diamond(radius, site.destroyed ? steel : siteColors[index]);
+    diamond(radius - 2.5F, rubber);
+    if (site.destroyed) {
+        d.rect(point.x - radius, point.y - 1, radius * 2, 2, steel);
+    } else if (site.fuse) {
+        if (site.fuse % 30 < 15)
+            diamond(radius - 3.F, teamRed);
+        else
+            diamond(radius - 4.F, paper);
+    } else {
+        for (int bar = 0; bar <= index; ++bar)
+            d.rect(point.x + float(bar * 3) - float(index) * 1.5F - .8F, point.y - 2.F, 1.6F, 4.F,
+                   siteColors[index]);
+    }
+}
+
+void breakers_radar(DrawList &d, const DominationMatch &m, Vec3 feet, Vec3 right, Vec3 forward,
+                    Vec3 center, float scale) {
+    RadarLayout layout;
+    constexpr Vec3 extent{60, 60, 0};
+    for (int i = 0; i < int(breakers::sites.size()); ++i) {
+        if (!m.bombs.active(i) || m.bombs.sites[i].destroyed)
+            continue;
+        const auto delta = breakers::sites[i] - feet;
+        const Vec3 v = Vec3{dot(delta, right), -dot(delta, forward), 0} * scale;
+        const float limit = std::max(std::abs(v.x), std::abs(v.y)) / extent.x;
+        // Keep the direction true all the way into the ring, clear of the self glyph.
+        const auto bearing = lengthSquared(v) > .01F ? birch::normalized(v) : Vec3{0, -1, 0};
+        const auto offset = lengthSquared(v) < 17 * 17 ? bearing * 17.F : v / std::max(1.F, limit);
+        const auto point =
+            layout.place(center + offset, 18.F, 18.F, center - extent, center + extent,
+                         [&](Vec3 p) { return lengthSquared(p - center) < 15 * 15; });
+        if (limit > 1.F) {
+            const Vec3 side{-bearing.y, bearing.x, 0};
+            const auto base = point + bearing * 8.F;
+            tri(d, base - side * 4.F, base + side * 4.F, base + bearing * 5.F, siteColors[i]);
+        }
+        site_symbol(d, point, i, m.bombs.sites[i], 8.F);
+    }
+}
+
 void radar_flags(DrawList &d, const DominationMatch &m, Vec3 feet, Vec3 right, Vec3 forward,
                  Vec3 center) {
     RadarLayout layout;
@@ -494,8 +546,65 @@ void pilot_status(DrawList &d, float left, float right, float rowTop, const Game
     birch::ui::hud_rounded_fill(d, left, y, end - left, 18, 4, {.025F, .045F, .06F, .61F});
     card_caption(d, left + 9, y + 3, label, textSize);
     card_caption(d, infoX, y + 3, info, textSize);
+    if (m.demolition()) {
+        // Four five-point actions per life. Keep the existing drop prompt and loadout row.
+        constexpr int actions = 4;
+        constexpr float gap = 4.F;
+        const float cell = (width - (actions - 1) * gap) / float(actions);
+        const float earned = float(seat.meter * actions) / float(DominationMatch::cost);
+        for (int i = 0; i < actions; ++i) {
+            const float x = track + float(i) * (cell + gap);
+            d.rect(x, y + 6, cell, 6, {.48F, .60F, .68F, .27F});
+            d.rect(x, y + 6, cell * std::clamp(earned - float(i), 0.F, 1.F), 6, tint);
+        }
+        return;
+    }
     d.rect(track, y + 7, width, 4, {.48F, .60F, .68F, .27F});
     d.rect(track, y + 7, width * seat.meter / DominationMatch::cost, 4, tint);
+}
+
+void breakers_strip(DrawList &d, float cx, const Game &game) {
+    const auto &m = game.match();
+    const auto &round = m.bombs;
+    const int local = DominationMatch::team(m.local);
+    for (int t = 0; t < 2; ++t) {
+        const bool attacking =
+            round.overtime() ? !round.armed() || round.sites[2].team == t : round.attacker == t;
+        const auto icon = attacking ? birch::ui::UiIcon::sword : birch::ui::UiIcon::shield;
+        birch::ui::draw_icon(d, icon, cx + (t == local ? -118.F : 118.F) - 11, 30, 22);
+    }
+    const int seconds = ((round.intermission ? round.intermission : round.remaining) + 59) / 60;
+    char time[16];
+    std::snprintf(time, sizeof(time), "%d:%02d", seconds / 60, seconds % 60);
+    const auto ink = round.intermission ? team_color(m, round.roundWinner)
+                     : seconds <= 15    ? teamRed
+                                        : paper;
+    centered(d, cx, 30, time, 2.2F, ink);
+    if (round.armed() && !round.intermission) {
+        d.rect(cx - 4.F, 54, 3, 7, ink);
+        d.rect(cx + 1.F, 54, 3, 7, ink);
+    }
+    for (int i = 0; i < int(breakers::sites.size()); ++i) {
+        if (!round.active(i))
+            continue;
+        const auto &site = round.sites[i];
+        const float x = cx + (i == 1 ? 71.F : -71.F);
+        site_symbol(d, {x, site.fuse ? 30.F : 40.F, 0}, i, site, 12.F);
+        if (site.fuse)
+            centered(d, x, 46, std::to_string((site.fuse + 59) / 60), 1.72F,
+                     team_color(m, site.team));
+        if (game.player().chassis == Chassis::pilot && (!site.user || site.user == m.local) &&
+            round.can_use(i, local) &&
+            lengthSquared(game.player().feet - breakers::sites[i]) <=
+                breakers::useRadius * breakers::useRadius &&
+            game.player().armor > 0)
+            tri(d, {x - 6, 72, 0}, {x + 6, 72, 0}, {x, 79, 0}, siteColors[i]);
+        if (site.user == m.local && site.hold) {
+            const int duration = site.fuse ? breakers::defuseTicks : breakers::plantTicks;
+            d.rect(cx - 100, 81, 200, 6, rubber);
+            d.rect(cx - 100, 81, 200.F * float(site.hold) / float(duration), 6, siteColors[i]);
+        }
+    }
 }
 
 void domination_strip(DrawList &d, float w, const Game &g) {
@@ -514,6 +623,10 @@ void domination_strip(DrawList &d, float w, const Game &g) {
         d.rect(x - 39, 49, 78, 4, rubber);
         d.rect(x - 39, 49, 78 * std::min(1.F, float(m.score[j]) / m.score_limit()), 4,
                tint);
+    }
+    if (m.demolition()) {
+        breakers_strip(d, cx, g);
+        return;
     }
     for (int k = 0; !m.deathmatch && k < DominationMatch::flagCount; ++k) {
         const float x = cx + (k - 2) * 53;
@@ -549,6 +662,16 @@ void team_feedback(DrawList &d, float w, float h, const Game &g, const Prompts &
     const auto &p = g.player();
     const auto &s = m.roster[m.local];
     const float cx = w * .5F;
+    if (m.demolition() && m.bombs.intermission) {
+        const int local = DominationMatch::team(m.local);
+        const float y = h * .34F;
+        birch::ui::hud_card(d, cx - 120, y, 240, 65);
+        d.rect(cx - 120, y, 240, 4, team_color(m, m.bombs.roundWinner));
+        centered(d, cx - 53, y + 16, std::to_string(m.score[local]), 3.6F, teamBlue);
+        centered(d, cx + 53, y + 16, std::to_string(m.score[1 - local]), 3.6F, teamRed);
+        d.rect(cx - 7, y + 32, 14, 3, paper);
+        return;
+    }
     const auto banner = [&](float y, std::string text, Color ink) {
         const float size = d.text_width(text, 1.8F) + 28;
         birch::ui::hud_card(d, cx - size * .5F, y - 6, size, 28);
@@ -647,6 +770,7 @@ void team_scoreboard(DrawList &d, float w, float h, const Game &g) {
     birch::ui::hud_card(d, cx - 392, h * .5F - 202, 784, 404);
     centered(d, cx, h * .5F - 184,
              g.assault_state()     ? "OLYMPUS ASSAULT"
+             : m.demolition()      ? "DEMOLITION"
              : m.mini_deathmatch() ? "DEATH MATCH MINI"
              : m.deathmatch        ? "TEAM DEATHMATCH"
                                    : "DOMINATION",

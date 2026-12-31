@@ -1,15 +1,11 @@
 #pragma once
 #include "assault.hpp"
-#include "eden.hpp"
-#include "fissure.hpp"
-#include "heavenfall.hpp"
-#include "uplink.hpp"
-
 #include "birch/physics.hpp"
 #include "birch/render.hpp"
 #include "downtown.hpp"
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -48,7 +44,8 @@ class Arena {
         uplink,
         uplinkHost,
         superflat,
-        firstLight
+        firstLight,
+        breakers
     };
     explicit Arena(Layout layout = Layout::fixture);
     Layout layout() const noexcept {
@@ -75,6 +72,7 @@ class Arena {
     struct Footprint {
         float x, z, width, depth;
         Landmark kind;
+        float yaw{};
     };
     std::span<const Footprint> footprints() const {
         return footprints_;
@@ -85,6 +83,7 @@ class Arena {
     static constexpr float extent = 4096.F / 6.F;
     static constexpr int grid = 9;
     static constexpr float spacing = 2 * extent / grid;
+    static constexpr float quayX = -3.F * spacing - 16.F;
     static constexpr int steps = 28, intervals = grid * steps;
     static constexpr float cell = spacing / steps;
     static std::string_view district(birch::Vec3 pos);
@@ -109,10 +108,13 @@ class Arena {
     }
     bool domination() const {
         return layout_ == Layout::olympusMatch || layout_ == Layout::olympusHost || heavenfall() ||
-               uplink() || fissure() || ((downtown_ || eden()) && !roam()) || mountain_;
+               uplink() || breakers() || fissure() || ((downtown_ || eden()) && !roam()) || mountain_;
     }
     bool uplink() const noexcept {
         return layout_ == Layout::uplink || layout_ == Layout::uplinkHost;
+    }
+    bool breakers() const noexcept {
+        return layout_ == Layout::breakers;
     }
     bool fissure() const {
         return layout_ == Layout::fissure || layout_ == Layout::fissureHost;
@@ -153,26 +155,7 @@ class Arena {
     static float assault_east(float z) {
         return 305 + 120 * std::clamp((z - 551) / 64, 0.F, 1.F);
     }
-    bool inside(birch::Vec3 p, float margin) const {
-        if (assault())
-            return p.z > -1255 + margin && p.z < 1005 - margin && p.x > -85 + margin &&
-                   p.x < assault_east(p.z) - margin;
-        if (olympus())
-            return std::max(std::abs(p.x), std::abs(p.z)) < olympusExtent - margin;
-        if (fissure())
-            return fissure::in_bounds(p, margin, true);
-        if (uplink())
-            return std::abs(p.x) < uplink::halfLength - margin &&
-                   std::abs(p.z) < uplink::halfWidth - margin;
-        if (heavenfall() || first_light())
-            return std::abs(p.x) < orbital::halfLength - margin &&
-                   std::abs(p.z) < orbital::halfWidth - margin;
-        return std::max(std::abs(p.x), std::abs(p.z)) < (eden()      ? eden::flightLimit
-                                                         : downtown_ ? downtownExtent
-                                                         : range_    ? rangeExtent
-                                                                     : extent) -
-                                                            margin;
-    }
+    bool inside(birch::Vec3 p, float margin) const;
     ~Arena();
     Arena(const Arena &) = delete;
     Arena &operator=(const Arena &) = delete;
@@ -210,8 +193,10 @@ class Arena {
     void build_heavenfall(bool render);
     void build_first_light();
     void build_uplink(bool render);
+    void build_breakers();
     void build_fissure(bool render);
     void build_eden(bool render);
+    static float eden_ground(float x, float z);
     void build_range();
     void build_assault();
     void build_olympus();

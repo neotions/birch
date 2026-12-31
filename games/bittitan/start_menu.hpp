@@ -10,6 +10,7 @@ enum class SoloAction {
     gauntlet,
     roam,
     miniDeathmatch,
+    demolition,
     onlineDomination,
     onlineAssault,
     range,
@@ -66,6 +67,7 @@ struct StartMenu {
         campaign,
         miniDeathmatch,
         localAssault,
+        demolition,
         itemCount
     };
     static constexpr std::array<Row, itemCount> rows{
@@ -85,13 +87,14 @@ struct StartMenu {
           "Heavenfall"},
          {SoloAction::miniDeathmatch, "Death Match Mini", "SOLO", "Uplink  /  4 vs 4 bots",
           "Uplink"},
-         {SoloAction::assault, "Olympus Assault", "SOLO", "6 vs 6  /  Bots", "Olympus"}}};
-    static constexpr int groups[][3] = {{assault, domination, -1},
-                                        {roam, miniDeathmatch, localAssault},
-                                        {gauntlet, range, campaign}};
+         {SoloAction::assault, "Olympus Assault", "SOLO", "6 vs 6  /  Bots", "Olympus"},
+         {SoloAction::demolition, "Demolition", "SOLO", "Breakers  /  6 vs 6 bots", "Breakers"}}};
+    static constexpr int groups[][4] = {{assault, domination, -1, -1},
+                                        {roam, miniDeathmatch, localAssault, demolition},
+                                        {gauntlet, range, campaign, -1}};
     static constexpr int count = int(std::size(groups));
     static int columns(int group) {
-        return groups[group][1] < 0 ? 1 : groups[group][2] < 0 ? 2 : 3;
+        return int(std::ranges::find(groups[group], -1) - std::begin(groups[group]));
     }
     static int index(int item) {
         for (int g = 0; g < count; ++g)
@@ -198,8 +201,9 @@ struct StartMenu {
             std::remainder(float(index(item) - wheel.center) + wheel.offset, float(count));
         const float d = std::abs(distance);
         const float scale = 1 - .32F * std::min(d, 1.5F);
-        const float gap = 16 * scale, width = 320 * scale;
-        const float left = column(item) * (width + gap);
+        // Keep the same 992-unit span and gutter when a fourth card shares the row.
+        const float gap = 16 * scale, width = (columns(index(item)) == 4 ? 236.F : 320.F) * scale;
+        const float left = float(column(item)) * (width + gap);
         const float middle = 350 + 224 * std::sin(1.02F * distance);
         return {left, middle - 61 * scale, width, 122 * scale,
                 std::clamp((1.5F - d) * 2, 0.F, 1.F)};
@@ -217,8 +221,8 @@ struct StartMenu {
     }
     static int navigate(int current, SDL_Scancode key, bool shift) {
         constexpr std::array<int, itemCount> order{
-            home, level,          classes,      settings, signIn, assault,    domination,
-            roam, miniDeathmatch, localAssault, gauntlet, range,  campaign,   quit};
+            home, level, classes, settings, signIn, assault, domination, roam, miniDeathmatch,
+            localAssault, demolition, gauntlet, range, campaign, quit};
         const int n = int(order.size());
         const int pos = int(std::ranges::find(order, current) - order.begin());
         if (pos == n)
@@ -296,9 +300,9 @@ struct StartMenu {
                         t + (b.height - 18) * .5F * s, std::string(label), size, white);
                 continue;
             }
-            const float q = b.width * s / 320;
+            const float q = b.height * s / 122;
             bool selected = i == wheel.preview;
-            const float depth = std::clamp((1 - b.width / 320) * 3.125F, 0.F, 1.F);
+            const float depth = std::clamp((1 - b.height / 122) * 3.125F, 0.F, 1.F);
             const float alpha = b.opacity * (selected ? 1.F : 1 - .30F * depth);
             if (column(i) == 0) {
                 auto heading = i == gauntlet ? "TRAINING & CAMPAIGN" : std::string(a.group);
@@ -311,10 +315,11 @@ struct StartMenu {
             const float width = b.width * s, height = b.height * s;
             card(ui, l, t, width, height, q, selected, b.opacity * (1 - .18F * depth));
             const auto label = std::string(a.label);
-            float size = std::min(3.05F * q, 282 * q / ui.text_width(label, 1));
+            const float available = width - 38 * q;
+            float size = std::min(3.05F * q, available / ui.text_width(label, 1));
             ui.text(l + 19 * q, t + 33 * q, label, size, {1, 1, 1, alpha});
             auto detail = std::string(a.detail);
-            float sub = std::min(1.86F * q, 282 * q / ui.text_width(detail, 1));
+            float sub = std::min(1.86F * q, available / ui.text_width(detail, 1));
             ui.text(l + 19 * q, t + 78 * q, detail, sub, {.82F, .82F, .82F, alpha});
         }
         std::string footer = message.empty() ? "v" BITTITAN_VERSION : std::string(message);

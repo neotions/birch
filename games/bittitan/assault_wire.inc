@@ -1,4 +1,4 @@
-// Assault owns its objective stream. Only the pilot and NPC records are shared.
+// Assault objectives precede the common team feed and roster.
 namespace {
 void write_assault(Writer &w, const Game &game, int local) {
     const auto &m = game.match();

@@ -252,10 +252,6 @@ void stars(Block &b) {
 } // namespace limb
 
 namespace ring_city {
-constexpr float radius = 134, axisHeight = 109;
-constexpr float sector = 11.4F * limb::pi / 180;
-constexpr Color slateBlue{.17F, .265F, .36F}, opal{.98F, .912F, .78F}, lightGold{1, .735F, .35F},
-    juniper{.215F, .43F, .21F};
 float angle(int row) {
     return 61.F * limb::pi / 180 + (row - 4) * sector;
 }
@@ -392,7 +388,6 @@ void terrace(Block &b, int row, int j, Condition condition) {
     }
 }
 
-constexpr float rimPitch = 2 * limb::pi / outer_ring::count;
 Vec3 rim_point(float index, float h, float z, float pitch) {
     const float a = index * pitch;
     const float r = outer_ring::radius - h;

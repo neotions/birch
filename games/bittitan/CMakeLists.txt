@@ -1,6 +1,7 @@
 # Opt-in game. The existing release targets and install components stay independent.
-set(BITTITAN_VERSION "0.23.2")
-add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL basin.cpp arena.cpp city.cpp game.cpp)
+set(BITTITAN_VERSION "0.23.4")
+include(basin_sources.cmake)
+add_library(bittitan_basin STATIC EXCLUDE_FROM_ALL ${BITTITAN_BASIN_SOURCES})
 set_target_properties(bittitan_basin PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_link_libraries(bittitan_basin PUBLIC birch_physics birch_net birch_identity)
 if(BIRCH_DEDICATED_SERVER)
@@ -13,7 +14,7 @@ birch_target_options(bittitan_basin)
 if(BIRCH_DEDICATED_SERVER AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   # The shared maps and simulation implicitly convert many integer coordinates
   # and ticks to float. Keep these diagnostics visible on the Linux host.
-  set_source_files_properties(arena.cpp city.cpp game.cpp basin.cpp
+  set_source_files_properties(${BITTITAN_BASIN_SOURCES}
     PROPERTIES COMPILE_OPTIONS -Wno-error=conversion)
 endif()
 
@@ -115,7 +116,7 @@ foreach(shader IN LISTS BIRCH_SHADERS)
 endforeach()
 set(bittitan_tiles)
 foreach(tile concrete paint steel floor oxide petrol regolith basalt map-eden map-downtown map-basin map-range map-gauntlet map-heavenfall map-fissure map-olympus
-             map-downtown-day map-roam map-uplink)
+             map-downtown-day map-roam map-uplink map-breakers)
   set(copy "${bittitan_assets}/${tile}.png")
   add_custom_command(OUTPUT "${copy}" COMMAND ${CMAKE_COMMAND} -E make_directory "${bittitan_assets}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/materials/${tile}.png" "${copy}"

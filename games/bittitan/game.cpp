@@ -646,6 +646,8 @@ float Player::pilot_ads() const {
 Game::Game(Arena &arena, Chassis chassis, Loadout assaultKit) : arena_(&arena) {
     if (arena.assault() && assaultKit.valid())
         assaultKit_ = assaultKit;
+    if (arena.breakers() && assaultKit.valid())
+        match_.roster[1].next = assaultKit;
     gauntlet_ = arena.layout() == Arena::Layout::training;
     restart(chassis);
 }
@@ -731,6 +733,8 @@ void Game::restart(Chassis chassis) {
         reinforcements_.clear();
         allies_.clear();
         if(arena_->assault()) start_assault();
+        if (arena_->breakers())
+            start_breakers(match_.live() && match_.bombs.roundWinner >= 0);
         return;
     }
     if (firing_range()) {
@@ -4007,6 +4011,8 @@ void Game::move_player(const Input &input) {
 #include "first_light.inc"
 
 void Game::step(const Input &input, int deployment) {
+    if (arena_->breakers())
+        return step_breakers(input, deployment);
     if (firstLight_)
         return step_first_light(input);
     if (assault_) {
@@ -4532,6 +4538,7 @@ void Game::remove_member(std::uint64_t id) {
 }
 #include "city_combat.inc"
 #include "domination.inc"
+#include "demolition.inc"
 #include "assault.inc"
 #include "pilot_heroes.inc"
 void Game::reset_lane(campus::Lane lane) {

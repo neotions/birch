@@ -1,5 +1,5 @@
-// Included in city.cpp beside the block builder. This is baked into the same culled
-// terrain sections as the supporting architecture. No new bodies or per-frame work.
+// Baked into the same culled terrain sections as the supporting architecture.
+// No new bodies or per-frame work.
 enum class Quarter { citadel, rail, exchange, market, foundry };
 
 struct HallStyle {

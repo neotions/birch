@@ -139,7 +139,8 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
                : m.online           ? "Online"
                                     : "Solo match"),
           1.65F, slateText, 405);
-    const std::string_view heading = result ? (win ? "Victory" : "Defeat") : location;
+    const bool tied = m.demolition() && m.winner == -1;
+    const std::string_view heading = result ? (tied ? "Draw" : win ? "Victory" : "Defeat") : location;
     label(0, 27, heading, 2.45F, frost, 420);
     if (result) {
         const auto &me = m.standings[m.local];
@@ -169,10 +170,8 @@ void RoundPanel::draw(birch::DrawList &d, const birch::Renderer &r, int focus, b
         box(x, 85, 377, 344, {.029F, .042F, .062F, .92F}, 8);
         box(x + 6, 91, 365, 36, {team.r, team.g, team.b, .12F}, 4);
         box(x + 6, 97, 3, 24, team);
-        const auto faction =
-            (m.station() || m.map == DominationMatch::Map::olympus || m.mini_deathmatch())
-                ? (t ? "Mars" : "Earth")
-                : (t ? "Red team" : "Blue team");
+        const auto faction = m.ground_only() ? (t ? "Mars" : "Earth")
+                                             : (t ? "Red team" : "Blue team");
         label(x + 18, 99, faction, 2.22F, team);
         if (result) {
             label(x + 139, 96, std::to_string(m.score[t]), 2.72F, frost, 60);

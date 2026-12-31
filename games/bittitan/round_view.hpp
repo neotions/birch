@@ -2,6 +2,18 @@
 #include "game.hpp"
 
 namespace bittitan {
+// Keep keyboard shortcuts, card hit testing and portraits in the same order.
+// Breakers excludes Viper because its core deploys interceptor drones.
+inline constexpr std::array breakersTitans{Chassis::light, Chassis::lynx, Chassis::medium,
+                                           Chassis::ion, Chassis::heavy, Chassis::ares};
+inline std::span<const Chassis> titan_cards(const DominationMatch &match) {
+    if (match.demolition())
+        return breakersTitans;
+    if (match.ground_only())
+        return TitanClass::vehicles.first(TitanClass::walkers);
+    return TitanClass::vehicles;
+}
+
 struct MapView {
     std::string_view name, title, image;
     HarborTime time = HarborTime::day;
@@ -19,7 +31,8 @@ inline constexpr std::array mapViews{
     // keep the original artwork via the first matching name.
     MapView{"Downtown", "Downtown", "map-downtown-day.png"},
     MapView{"Roam", "Roam", "map-roam.png"},
-    MapView{"Uplink", "Uplink - Cordillera Azul - Peru", "map-uplink.png"}};
+    MapView{"Uplink", "Uplink - Cordillera Azul - Peru", "map-uplink.png"},
+    MapView{"Breakers", "Breakers - Salvage Dock - Mars", "map-breakers.png"}};
 static_assert(mapViews.size() <= birch::Renderer::backdropSlots);
 
 inline unsigned map_image(std::string_view name, std::optional<HarborTime> time = {}) {

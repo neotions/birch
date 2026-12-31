@@ -576,6 +576,11 @@ void Sound::step(const Game &game, bool paused) {
             mix_air(game, snapshot);
             mix_drops(game.match(), snapshot);
         }
+    } else if (game.mission().breakers()) {
+        mix_drops(game.match(), snapshot);
+        const auto pump = length(p.feet - breakers::sites[0]);
+        loop(1, .23F);
+        loop(3, .14F + .37F * std::clamp(1.F - pump / 25.F, 0.F, 1.F));
     } else if (game.basin()) {
         mix_air(game, snapshot);
         // Uplink supplies its own wind and equipment levels. Publishing the
@@ -960,6 +965,37 @@ void Sound::step(const Game &game, bool paused) {
             for (auto at : {18U, 31U, 42U, 48U})
                 if (death.age >= at && death.age - at < elapsed)
                     emit(at == 31 ? stomp : armor, gain * (at == 31 ? .8F : .43F));
+    }
+    if (game.match().demolition()) {
+        const auto &m = game.match();
+        const auto &round = m.bombs;
+        if (round.intermission) {
+            if (static_cast<unsigned>(breakers::intermissionTicks - round.intermission) < elapsed)
+                emit(round.roundWinner == DominationMatch::team(m.local) ? scoreChime : incoming,
+                     .74F);
+        } else {
+            for (int i = 0; i < int(breakers::sites.size()); ++i) {
+                const auto &s = round.sites[i];
+                if (!round.active(i) || s.destroyed)
+                    continue;
+                if (s.user == m.local && s.hold) {
+                    const int holdTicks = s.fuse ? breakers::defuseTicks : breakers::plantTicks;
+                    const auto stroke = [holdTicks](int ticks) {
+                        return int(breakers::key_strokes(ticks, holdTicks) + .36F);
+                    };
+                    if (stroke(s.hold) > stroke(s.hold - int(elapsed)))
+                        emit(optics, .28F);
+                }
+                if (!s.fuse)
+                    continue;
+                const int since = breakers::fuseTicks - s.fuse;
+                const int period = breakers::beep_interval(s.fuse);
+                if (static_cast<unsigned>(since) < elapsed)
+                    emit(siren, .47F);
+                if (static_cast<unsigned>(since % period) < elapsed)
+                    emit(acquire, s.fuse <= 120 ? .84F : .59F, breakers::sites[i]);
+            }
+        }
     }
     if (game.firing_range()) {
         const auto &b = game.bomb_drill();

@@ -1,4 +1,8 @@
-// This kit uses Block's shared render and collision primitives from city.cpp.
+#include "eden.hpp"
+#include "map_geometry.hpp"
+
+namespace bittitan {
+using namespace map_geometry;
 namespace {
 namespace colony {
 using eden::Use;
@@ -531,3 +535,9 @@ void Arena::build_eden(bool render) {
     for (int i = 0; i < 16; ++i)
         section([&](Block &b) { colony::horizon(b, i); });
 }
+
+float Arena::eden_ground(float x, float z) {
+    return colony::ground(x, z);
+}
+
+} // namespace bittitan

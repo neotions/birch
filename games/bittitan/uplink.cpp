@@ -1,3 +1,11 @@
+#include "map_facade.hpp"
+#include "map_geometry.hpp"
+#include "surface_mesh.hpp"
+#include "uplink.hpp"
+
+namespace bittitan {
+using namespace map_geometry;
+
 // Cordillera Azul. The intake, switchyard and hoist are real approaches to the
 // same machine hall. The headless host builds the same solids and skips all trim.
 namespace {
@@ -809,3 +817,5 @@ void Arena::build_uplink(bool render) {
     section(uplink_map::gorge);
     section(uplink_map::cordillera);
 }
+
+} // namespace bittitan

@@ -2367,11 +2367,12 @@ void cockpit(DrawList &foreground, const Game &game, float recoil, float walk, f
     const float slide = ease(p.traversal.slidePose) * freeHand;
     const float motion = std::clamp(bobScale, 0.F, 1.F);
     const float roll = tilt * .64F + slide * (.10F + .16F * motion);
-    const int controllerLift = !display && game.firing_range() && chassis == Chassis::pilot
-                                   ? game.bomb_drill().lift : 0;
+    const auto controller =
+        !display && chassis == Chassis::pilot ? controller_pose(game) : ControllerPose{};
+    const int controllerLift = controller.lift;
     if (controllerLift > 5) {
         focal = height * .68F;
-        demolition_controller(model, game.bomb_drill(), bob);
+        demolition_controller(model, controller, bob);
     } else if (chassis == Chassis::pilot) {
         // Sample only the draw half of the existing equip animation. No slot or ammo changes.
         const float equipPhase =
@@ -3283,9 +3284,12 @@ std::string elapsed(int tick) {
 void selection(DrawList &d, float w, float h, const Game &game, const Prompts &keys) {
     const auto &p = game.player();
     const bool roam = game.mission().roam();
-    const bool groundOnly = game.team_match() ? game.match().ground_only() : game.mission().olympus();
-    const int count = keys.calling ? (groundOnly ? TitanClass::walkers : int(TitanClass::vehicles.size()))
-                                   : deploymentCount;
+    std::span<const Chassis> order = deploymentOrder;
+    if (keys.calling)
+        order = !game.team_match() && game.mission().olympus()
+                    ? TitanClass::vehicles.first(TitanClass::walkers)
+                    : titan_cards(game.match());
+    const int count = int(order.size());
     const float x = 27.F, y = (h - 290.F) * .5F;
     const float card = (w - 2 * x - (count - 1) * 8.F) / count;
     d.rect(0, 0, w, h, {.035F, .05F, .057F, .78F});
@@ -3294,7 +3298,7 @@ void selection(DrawList &d, float w, float h, const Game &game, const Prompts &k
                          : (roam ? "Downtown" : "Firing Range"),
             3.1F);
     for (int i = 0; i < count; ++i) {
-        const auto c = deploymentOrder[i];
+        const auto c = order[i];
         const auto choice = index(c);
         const float left = x + i * (card + 8.F);
         birch::ui::hud_card(d, left, y, card, 282);
@@ -3460,8 +3464,9 @@ void result(DrawList &d, float w, float h, const Game &g, const Prompts &keys) {
 }
 
 constexpr float radarScale = .4F;
-void city_radar(DrawList &d, const Arena &city, Vec3 feet, Vec3 right, Vec3 forward, Vec3 center) {
-    // Clip the rotated street plan to the same 340 m square as the contacts.
+void city_radar(DrawList &d, const Arena &city, Vec3 feet, Vec3 right, Vec3 forward, Vec3 center,
+                float scale) {
+    // Clip the rotated street plan to the same square as the contacts.
     constexpr std::array colors{Color{.62F, .74F, .82F, .38F}, Color{1.F, .79F, .31F, .55F},
                                 Color{.28F, .68F, .34F, .42F}, Color{.06F, .56F, .70F, .52F},
                                 Color{.14F, .22F, .28F, .96F}};
@@ -3469,9 +3474,15 @@ void city_radar(DrawList &d, const Arena &city, Vec3 feet, Vec3 right, Vec3 forw
         auto delta = Vec3{lot.x, 0, lot.z} - feet;
         if (std::abs(delta.x) > 245 + lot.width * .5F || std::abs(delta.z) > 245 + lot.depth * .5F)
             continue;
-        Vec3 p = Vec3{dot(delta, right), -dot(delta, forward), 0} * radarScale;
-        auto u = Vec3{right.x, -forward.x, 0} * (lot.width * .5F * radarScale);
-        auto v = Vec3{right.z, -forward.z, 0} * (lot.depth * .5F * radarScale);
+        Vec3 p = Vec3{dot(delta, right), -dot(delta, forward), 0} * scale;
+        auto u = Vec3{right.x, -forward.x, 0} * (lot.width * .5F * scale);
+        auto v = Vec3{right.z, -forward.z, 0} * (lot.depth * .5F * scale);
+        if (lot.yaw != 0.F) {
+            const float c = std::cos(lot.yaw), s = std::sin(lot.yaw);
+            const auto dx = Vec3{right.x, -forward.x, 0}, dz = Vec3{right.z, -forward.z, 0};
+            u = (dx * c - dz * s) * (lot.width * .5F * scale);
+            v = (dz * c + dx * s) * (lot.depth * .5F * scale);
+        }
         // The intersection of two rectangles has at most eight vertices.
         std::array<Vec3, 8> points{p - u - v, p + u - v, p + u + v, p - u + v};
         int count = 4;
@@ -3812,7 +3823,9 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         const Vec3 forward{std::sin(p.yaw), 0, -std::cos(p.yaw)};
         const Vec3 radarCenter{margin + radarWidth * .5F, radarTop + radarWidth * .5F, 0};
         birch::ui::hud_card(d, margin, radarTop, radarWidth, radarWidth);
-        if(!g.assault_state())city_radar(d, g.mission(), p.feet, right, forward, radarCenter);
+        const float mapScale = g.match().demolition() ? 1.2F : radarScale;
+        if (!g.assault_state())
+            city_radar(d, g.mission(), p.feet, right, forward, radarCenter, mapScale);
         const Color grid{.65F, .85F, .89F, .16F};
         for (float offset : {37.F, 77.F, 117.F}) {
             d.rect(margin + offset, radarTop + 5, 1, 144, grid);
@@ -3822,16 +3835,16 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
             if (field.kind != FieldKind::fallout && field.kind != FieldKind::barrage)
                 continue;
             const auto delta = field.point - p.feet;
-            const auto x = dot(delta, right) * radarScale, y = -dot(delta, forward) * radarScale;
-            const auto radius = (field.kind == FieldKind::fallout ? 50 : 30) * radarScale;
+            const auto x = dot(delta, right) * mapScale, y = -dot(delta, forward) * mapScale;
+            const auto radius = (field.kind == FieldKind::fallout ? 50 : 30) * mapScale;
             if (std::max(std::abs(x), std::abs(y)) + radius < 68.F)
-                strike_footprint(d, radarCenter + Vec3{x, y, 0}, radarScale, field.kind,
+                strike_footprint(d, radarCenter + Vec3{x, y, 0}, mapScale, field.kind,
                                  g.tick() - field.start);
         }
 
         const auto on_map = [&](Vec3 pos, bool clamp) -> std::optional<Vec3> {
             auto delta = pos - p.feet;
-            auto x = dot(delta, right) * radarScale, y = -dot(delta, forward) * radarScale;
+            auto x = dot(delta, right) * mapScale, y = -dot(delta, forward) * mapScale;
             float limit = std::max(std::abs(x), std::abs(y)) / 68.F;
             if (limit > 1 && !clamp)
                 return {};
@@ -3947,7 +3960,9 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
                 centered(d, xy->x, xy->y, tag, 1.5F, marker);
             }
         }
-        if (g.domination())
+        if (g.match().demolition())
+            breakers_radar(d, g.match(), p.feet, right, forward, radarCenter, mapScale);
+        else if (g.domination())
             radar_flags(d, g.match(), p.feet, right, forward, radarCenter);
         const auto self = g.team_match() ? teamBlue : cyan;
         dot_at(p.feet, self, 8, true);
@@ -4242,6 +4257,8 @@ void hud(DrawList &d, float w, float h, float hudScale, const Game &g, const Pro
         d.rect(x, y, width, height, paper);
     };
     float reticleRadius = 0.F;
+    if (pilot && g.match().demolition() && controller_pose(g).lift)
+        return;
     if (pilot && g.firing_range() && g.bomb_drill().lift) {
         demolition_hud(d, w, h, g, keys, view);
         return;
@@ -4524,7 +4541,7 @@ void basin_sky(birch::CameraView &camera, float haze, int tick, HarborTime mode)
 void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alpha, float storm) {
     const float dusk = arena.uplink()       ? storm
                        : (arena.heavenfall() || arena.first_light()) ? .79F
-                       : (arena.olympus() || arena.assault()) ? .86F
+                       : (arena.olympus() || arena.assault() || arena.breakers()) ? .86F
                        : arena.fissure()
                            ? std::lerp(.62F, .98F, storm)
                            : std::clamp((.86F - camera.atmosphere.ambient[3]) * 1.45F, 0.F, 1.F);
@@ -4629,6 +4646,9 @@ void harbor_lights(birch::CameraView &camera, const Arena &arena, DrawList &alph
     }
 }
 
+void charge_case(DrawList &scene, Vec3 base, Color light, int fuse, int hold, int fuseTicks,
+                 int plantTicks);
+
 void demolition_station(DrawList &scene, DrawList &glass, const Game &game) {
     const auto &b = game.bomb_drill();
     const auto base = b.site + Vec3{0, .92F, 0};
@@ -4646,13 +4666,20 @@ void demolition_station(DrawList &scene, DrawList &glass, const Game &game) {
                      {.16F, .15F, .14F, .6F * b.cooldown / b.resetTicks}, true);
         return;
     }
-    if (!b.fuse && !b.hold) {
+    charge_case(scene, base, light, b.fuse, b.hold, b.fuseTicks, b.plantTicks);
+}
+
+void charge_case(DrawList &scene, Vec3 base, Color light, int fuse, int hold, int fuseTicks,
+                 int plantTicks) {
+    constexpr Color yellow{1.F, .62F, .05F};
+    if (!fuse && !hold) {
         for (int i = -2; i <= 2; ++i)
             brick(scene, base + Vec3{i * .2F, .023F, 0}, {.1F, .012F, .37F}, yellow);
         return;
     }
     // The pilot seats the cassette in the cradle as the plant completes.
-    const auto p = base + Vec3{0, .19F + (b.fuse ? 0.F : .24F * (1.F - float(b.hold) / b.plantTicks)), 0};
+    const auto p =
+        base + Vec3{0, .19F + (fuse ? 0.F : .24F * (1.F - float(hold) / float(plantTicks))), 0};
     brick(scene, p, {1.12F, .32F, .66F}, iron);
     for (float s : {-1.F, 1.F}) {
         brick(scene, p + Vec3{s * .46F, 0, 0}, {.13F, .37F, .7F}, rubber);
@@ -4663,10 +4690,10 @@ void demolition_station(DrawList &scene, DrawList &glass, const Game &game) {
             brick(scene, p + Vec3{latch * .46F, .015F, s * .37F}, {.05F, .04F, .012F}, iron);
         }
         // Backlit seven-segment display on both sides of the planted case.
-        const int seconds = (b.fuse + 59) / 60;
+        const int seconds = std::min(99, (fuse + 59) / 60);
         for (int i = 0; i < 2; ++i) {
             const auto center = p + Vec3{s * (i ? -.077F : .077F), .004F, s * .36F};
-            seven_segments(scene, center, b.fuse ? (i ? seconds % 10 : seconds / 10) : -1,
+            seven_segments(scene, center, fuse ? (i ? seconds % 10 : seconds / 10) : -1,
                            .043F, s, light, iron);
         }
         for (float side : {-1.F, 1.F})
@@ -4674,11 +4701,13 @@ void demolition_station(DrawList &scene, DrawList &glass, const Game &game) {
     }
     brick(scene, p + Vec3{0, .176F, 0}, {.56F, .05F, .49F}, rubber);
     for (int i = 0; i < 12; ++i) {
-        const bool on = b.fuse ? i * 60 < b.fuse : i * b.plantTicks < 12 * b.hold;
+        const bool on = fuse ? i * fuseTicks < 12 * fuse : i * plantTicks < 12 * hold;
         brick(scene, p + Vec3{-.22F + .04F * i, .207F, 0}, {.026F, .017F, .25F},
               on ? light : iron, on);
     }
 }
+
+#include "breakers_view.inc"
 
 void draw_campus(DrawList &scene, DrawList &glass, const Game &game) {
     draw_tanks(scene, glass, game);
@@ -4911,6 +4940,19 @@ birch::ShadowCasterRange draw_game(const Game &game, birch::CameraView &camera, 
         camera.waterMotion = false;
         camera.surfaceSeconds = game.tick() / 60.F;
         harbor_lights(camera, game.mission(), translucent, 0.F);
+    } else if (game.mission().breakers()) {
+        draw_olympus(camera, translucent, game.tick(), true);
+        // The yard is below the rim. Give the roads direct afternoon light.
+        const auto sun = normalized(Vec3{.51F, .62F, -.66F});
+        camera.atmosphere.sun = {sun.x, sun.y, sun.z, 1};
+        camera.atmosphere.key = {1.86F, 1.42F, .99F, 1};
+        camera.atmosphere.ambient = {.49F, .48F, .59F, 1};
+        camera.atmosphere.zenith = {.15F, .21F, .32F, 0};
+        camera.atmosphere.horizon = {.93F, .58F, .36F, 1};
+        camera.waterMotion = false;
+        camera.surfaceSeconds = float(game.tick()) / 60.F;
+        harbor_lights(camera, game.mission(), translucent, 0.F);
+        draw_breakers(scene, game);
     } else if (game.assault_state()) {
         draw_olympus(camera, translucent, game.tick(), true);
         camera.surfaceSeconds = game.tick() / 60.F;

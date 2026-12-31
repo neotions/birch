@@ -50,7 +50,7 @@ The player-facing copy ends above the gallery order. Check that the matching acc
 
 ## Publish the Windows client
 
-Before the main build, prepare [versioned patch notes](../../docs/PATCH_NOTES.md) against the last completed itch.io Windows build. See [0.23.2](patch-notes/0.23.2.md).
+Before the main build, prepare [versioned patch notes](../../docs/PATCH_NOTES.md) against the last completed itch.io Windows build. See [0.23.4](patch-notes/0.23.4.md).
 
 The [main workflow](../../.github/workflows/bittitan-main.yml) builds and tests
 both platforms on BT and shared changes. A DC-only commit has no BT candidate and cannot be promoted. Each successful qualifying push publishes an image by commit and a
@@ -59,12 +59,12 @@ checksum and attested build record. These downloads use the public multiplayer
 settings. Temporary Actions artifacts expire after seven days. Promotion uses
 the prerelease, registry and successful workflow run, so retain all three.
 
-For Bit Titans 0.23.2 on Birch 0.8.1, check `version` and `engine_version`
+For Bit Titans 0.23.4 on Birch 0.8.1, check `version` and `engine_version`
 in `bittitan-build.json`. The Windows job reads the engine version from the
 extracted client. The Linux image must match both values before publication.
 GitHub attests the record containing the client SHA-256, server digest and
 source commit. This does not add Windows Authenticode signatures to the EXEs.
-See the [K3s rehearsal checks](HOSTING.md#verify-the-0230-candidate).
+See the [K3s rehearsal checks](HOSTING.md#verify-the-0233-candidate).
 
 ### Repository setup
 

@@ -1,12 +1,12 @@
+#include "habitat_geometry.hpp"
+#include "surface_mesh.hpp"
+
+namespace bittitan {
+using namespace map_geometry;
+
 // A segment of the rotating habitat. The broken rim faces +Z and the axis runs east-west.
 // Structural parts and traversal surfaces are authored once for the server and the client.
-namespace {
 namespace haven {
-using namespace orbital;
-constexpr Color brass{.92F, .48F, .11F}, enamel{.97F, .92F, .77F}, basalt{.09F, .12F, .17F},
-    jade{.095F, .50F, .37F}, plum{.65F, .18F, .30F}, azure{.13F, .38F, .68F},
-    honey{1.F, .79F, .31F}, oak{.48F, .26F, .14F}, sea{.075F, .56F, .67F};
-constexpr std::array sides{-1.F, 1.F};
 
 // Transform both meshes together so a tilted train still stops a round on its painted skin.
 template <class Make> void place(Block &b, Vec3 pivot, float yaw, float roll, Make make) {
@@ -35,12 +35,9 @@ template <class Make> void place(Block &b, Vec3 pivot, float yaw, float roll, Ma
         }
 }
 
-enum class Condition { intact, breached };
-
 #include "heavenfall_detail.inc"
 
-void cargo(Block &b, float x, float y, float z, Color paint, float w = 9, float h = 4,
-           float depth = 4) {
+void cargo(Block &b, float x, float y, float z, Color paint, float w, float h, float depth) {
     b.box(x, y, z, w, h, depth, paint, true);
     for (float side : sides) {
         for (float dy : {.12F, h - .16F})
@@ -56,7 +53,7 @@ void cargo(Block &b, float x, float y, float z, Color paint, float w = 9, float 
         b.box(end, y + h * .56F, z + .27F * depth, .15F, .17F, .63F, amber);
     }
 }
-void planter(Block &b, float x, float y, float z, float width, float depth, unsigned n = 1) {
+void planter(Block &b, float x, float y, float z, float width, float depth, unsigned n) {
     b.box(x, y, z, width, 1.16F, depth, porcelain, true);
     b.box(x, y + .22F, z, width + .08F, .2F, depth + .08F, brass);
     b.box(x, y + 1.16F, z, width - .28F, .1F, depth - .28F, oak);
@@ -129,7 +126,6 @@ void district(Block &b) {
 }
 
 } // namespace haven
-} // namespace
 
 void Arena::build_heavenfall(bool render) {
     int index = 0;
@@ -161,3 +157,5 @@ void Arena::build_heavenfall(bool render) {
         section([&](Block &b) { haven::skyline(b, i, haven::Condition::breached); });
     section(haven::orbit);
 }
+
+} // namespace bittitan

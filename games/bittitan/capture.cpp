@@ -1537,6 +1537,102 @@ void capture_assault(birch::Renderer &renderer, const std::filesystem::path &out
     survey("pipe-aftermath", eye, focus);
 }
 
+namespace {
+// Three samples per axis of the 360 x 360 survey. Only the topmost triangle
+// in the built mesh contributes its height and material to each pixel.
+void breakers_plan(const Arena &arena, const std::filesystem::path &file) {
+    constexpr int scale = 3, size = 360 * scale;
+    constexpr float missing = -10000.F;
+    std::vector<float> height(size * size, missing);
+    std::vector<Uint8> material(size * size);
+    std::vector<Uint8> rgb(size * size * 3);
+    const auto screen = [](Vec3 p) {
+        constexpr float pixels = float(scale) / breakers::metresPerPixel;
+        return Vec3{float(size / 2) - p.x * pixels, p.y, float(size / 2) + p.z * pixels};
+    };
+    const auto det = [](Vec3 u, Vec3 v) { return u.x * v.z - u.z * v.x; };
+    const auto &mesh = arena.geometry().vertices;
+    for (size_t i = 0; i + 2 < mesh.size(); i += 3) {
+        const auto a = screen(mesh[i].position), b = screen(mesh[i + 1].position),
+                   c = screen(mesh[i + 2].position);
+        const auto ab = b - a, ac = c - a;
+        const float area = det(ab, ac);
+        if (std::abs(area) < .0001F)
+            continue;
+        const auto color = mesh[i].color;
+        const auto tint = Uint8(std::clamp(8.F * (color.r + color.g + color.b), 0.F, 24.F));
+        const int left = std::max(0, int(std::min({a.x, b.x, c.x})));
+        const int right = std::min(size - 1, int(std::max({a.x, b.x, c.x})));
+        const int top = std::max(0, int(std::min({a.z, b.z, c.z})));
+        const int bottom = std::min(size - 1, int(std::max({a.z, b.z, c.z})));
+        for (int y = top; y <= bottom; ++y)
+            for (int x = left; x <= right; ++x) {
+                const auto delta = Vec3{float(x) + .5F, 0, float(y) + .5F} - a;
+                const float u = det(delta, ac) / area, v = det(ab, delta) / area;
+                if (u < -.00001F || v < -.00001F || u + v > 1.00001F)
+                    continue;
+                const int pixel = y * size + x;
+                const float h = a.y + u * ab.y + v * ac.y;
+                if (h > height[pixel]) {
+                    height[pixel] = h;
+                    material[pixel] = tint;
+                }
+            }
+    }
+    // Cut off the distant scenery. Derive both the perimeter and the roof
+    // outlines from the resulting height discontinuities, never the radar map.
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+            if (!breakers::inside(
+                    breakers::at((float(x) + .5F) / float(scale), (float(y) + .5F) / float(scale))))
+                height[y * size + x] = missing;
+    for (int y = 1; y < size - 1; ++y)
+        for (int x = 1; x < size - 1; ++x) {
+            const int i = y * size + x;
+            const float surface = height[i];
+            if (surface == missing)
+                continue;
+            const auto pt = breakers::at((float(x) + .5F) / float(scale), (float(y) + .5F) / float(scale));
+            const float h = surface - breakers::ground(pt.x, pt.z);
+            const auto low =
+                std::min({height[i - 1], height[i + 1], height[i - size], height[i + size]});
+            const int tone = low == missing   ? 232
+                             : surface - low > .65F ? 192
+                             : h > .35F       ? 95 + material[i] + int(std::min(h * 5.F, 62.F))
+                                              : 36 + material[i];
+            rgb[3 * i] = Uint8(tone);
+            rgb[3 * i + 1] = Uint8(tone + 9);
+            rgb[3 * i + 2] = Uint8(tone + 17);
+        }
+    using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
+    Surface plan(SDL_CreateSurfaceFrom(size, size, SDL_PIXELFORMAT_RGB24, rgb.data(), size * 3),
+                 SDL_DestroySurface);
+    require(plan && SDL_SaveBMP(plan.get(), birch::path_to_utf8(file).c_str()),
+            "Could not save Breakers overhead view");
+}
+} // namespace
+
+void capture_breakers(birch::Renderer &renderer, const std::filesystem::path &out) {
+    using breakers::at;
+    std::filesystem::create_directories(out);
+    Arena arena(Arena::Layout::breakers);
+    breakers_plan(arena, out / "breakers-plan.bmp");
+    upload_arena(renderer, arena);
+    Game game(arena);
+    Captures views{renderer, out};
+    const auto shot = [&](const char *name, Vec3 eye, Vec3 target, float fov) {
+        views.render(game, name, false, birch::CameraView{eye, target, fov, 1200.F});
+    };
+    using breakers::on_ground;
+    shot("map-breakers", at(108, 241, 17.F), at(165, 179, 3.9F), 55.F);
+    views.render(game, "breakers-spawn", false, game.camera());
+    shot("breakers-office", at(67, 219, 1.8F), at(99, 207, 2.2F), 72.F);
+    shot("breakers-tower", on_ground(127, 203, 1.8F), at(173, 191, 4.3F), 68.F);
+    shot("breakers-grade", on_ground(127, 106, 1.7F), on_ground(112, 166, 2.4F), 71.F);
+    shot("breakers-range", on_ground(279, 261, 1.7F), on_ground(298, 233, 2.F), 76.F);
+    shot("breakers-descent", on_ground(181, 274, 1.7F), on_ground(219, 272, 1.9F), 74.F);
+}
+
 void capture_uplink(birch::Renderer &renderer, const std::filesystem::path &out) {
     std::filesystem::create_directories(out);
     Arena arena(Arena::Layout::uplink);

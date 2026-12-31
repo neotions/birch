@@ -12,13 +12,33 @@ void seven_segments(DrawList &model, Vec3 center, int digit, float unit, float s
     }
 }
 
+struct ControllerPose {
+    int lift{}, ticks{}, duration{};
+    bool disarming{};
+};
+
+ControllerPose controller_pose(const Game &game) {
+    if (game.firing_range()) {
+        const auto &b = game.bomb_drill();
+        return {b.lift, b.displayTicks, b.action_ticks(), b.disarming};
+    }
+    const auto &m = game.match();
+    if (m.demolition() && m.live() && !m.bombs.intermission)
+        for (const auto &s : m.bombs.sites)
+            if (s.user == m.local && s.hold)
+                return {std::min(s.hold, breakers::raiseTicks), s.hold,
+                        s.fuse ? breakers::defuseTicks : breakers::plantTicks, s.fuse > 0};
+    return {};
+}
+
 // Pilot view space, in metres. The entire unit and both hands share the lift and wrist tilt.
-void demolition_controller(DrawList &model, const campus::BombDrill &b, float bob) {
+void demolition_controller(DrawList &model, const ControllerPose &b, float bob) {
     const auto first = model.vertices.size();
-    const float t = std::clamp((float(b.lift) - 5.F) / (b.raiseTicks - 5), 0.F, 1.F);
+    constexpr int raise = breakers::raiseTicks;
+    const float t = std::clamp((float(b.lift) - 5.F) / float(raise - 5), 0.F, 1.F);
     const float lift = t * t * (3.F - 2.F * t);
-    const float progress = float(b.displayTicks) / b.action_ticks();
-    const float stroke = b.strokes(b.displayTicks);
+    const float progress = float(b.ticks) / float(b.duration);
+    const float stroke = breakers::key_strokes(b.ticks, b.duration);
     const int step = std::min(5, int(stroke));
     const float phase = stroke - step;
     const float press = std::max(0.F, 1.F - std::abs(phase - .64F) * 5.F);
@@ -44,7 +64,7 @@ void demolition_controller(DrawList &model, const campus::BombDrill &b, float bo
     brick(model, {-.058F, 0, -.043F}, {.203F, .16F, .015F}, rubber);
     brick(model, {-.058F, 0, -.052F}, {.188F, .145F, .008F}, screen, true);
     // Three digits and a segmented gauge read the same fixed ticks as the interaction.
-    const int percent = 100 * b.displayTicks / b.action_ticks();
+    const int percent = 100 * b.ticks / b.duration;
     for (int i = 0; i < 3; ++i) {
         const int value = percent / (i == 0 ? 100 : i == 1 ? 10 : 1) % 10;
         const auto center = Vec3{-.12F + .052F * i, .004F, -.058F};

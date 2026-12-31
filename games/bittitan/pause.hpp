@@ -408,7 +408,7 @@ class PauseMenu {
         return pendingExit.has_value();
     }
     void ask_leave() {
-        ask_exit(Exit::leave);
+        ask_exit(inStandalone ? Exit::title : Exit::leave);
     }
     void exit_event(const SDL_Event &e, const birch::Renderer &r);
     void draw_exit(birch::DrawList &ui, const birch::Renderer &r, bool lobby, bool pad) const;
@@ -439,11 +439,10 @@ class PauseMenu {
     }
     LoadoutMenu loadout;
     birch::identity::ServerStatus downtownServer, assaultServer;
-    static constexpr auto vehicles = TitanClass::vehicles;
-    int cancelTitan = int(vehicles.size());
+    int cancelTitan = int(TitanClass::vehicles.size());
     bool quit{}, startTraining{}, startRange{}, online{};
-    bool startAssault{}, startOlympus{}, startRoam{}, startMini{}, soloMatch{}, inStandalone{},
-        startCampaign{};
+    bool startAssault{}, startOlympus{}, startRoam{}, startMini{}, startDemolition{}, soloMatch{},
+        inStandalone{}, startCampaign{};
     std::string draft;
     void feedback(std::string text) {
         message = std::move(text);
@@ -795,6 +794,7 @@ class PauseMenu {
             return;
         }
         const int total = row_count();
+        const auto vehicles = titan_cards(match);
         if (page == Screen::titan) {
             if (k == SDL_SCANCODE_LEFT)
                 k = SDL_SCANCODE_UP;
@@ -802,9 +802,10 @@ class PauseMenu {
                 k = SDL_SCANCODE_DOWN;
             if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_0) {
                 auto selected = Chassis(k - SDL_SCANCODE_1);
-                if (selected == Chassis::pilot || (match.ground_only() && is_aircraft(selected)))
+                const auto card = std::ranges::find(vehicles, selected);
+                if (card == vehicles.end())
                     return;
-                focus = int(std::ranges::find(vehicles, selected) - vehicles.begin());
+                focus = int(card - vehicles.begin());
                 enter = true;
             }
         }
@@ -951,6 +952,10 @@ class PauseMenu {
                 break;
             case SoloAction::miniDeathmatch:
                 startMini = true;
+                open(Screen::play);
+                break;
+            case SoloAction::demolition:
+                startDemolition = true;
                 open(Screen::play);
                 break;
             case SoloAction::range:

@@ -267,11 +267,12 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             accumulated = 0;
             continue;
         }
-        if (menu.startTraining || menu.startRange || menu.startAssault || menu.startOlympus || menu.startRoam ||
-            menu.startMini) {
+        const bool startStandalone =
+            menu.startAssault || menu.startOlympus || menu.startRoam || menu.startDemolition;
+        if (menu.startTraining || menu.startRange || startStandalone || menu.startMini) {
             const auto back = [&](std::string message) {
                 menu.startTraining = menu.startRange = menu.startAssault = menu.startOlympus = false;
-                menu.startRoam = menu.startMini = menu.startCampaign = false;
+                menu.startRoam = menu.startMini = menu.startCampaign = menu.startDemolition = false;
                 if (!inRange && !solo.gauntlet())
                     menu.open_start();
                 else
@@ -307,13 +308,18 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
                 if (menu.startMini)
                     throw std::runtime_error("Uplink requires Windows or Linux.");
 #endif
-                if (menu.startAssault || menu.startOlympus || menu.startRoam) {
-                    const auto layout = menu.startCampaign ? Arena::Layout::firstLight
-                                                       : menu.startAssault ? Arena::Layout::assault : menu.startRoam ? Arena::Layout::superflat
-                                                       : Arena::Layout::olympus;
-                    standaloneArena = loading.finish(loading.prepare_map(layout),
-                                                     menu.startCampaign ? "Heavenfall" :
-                                                     menu.startAssault ? "Olympus Assault" : menu.startRoam ? "Roam" : "Olympus");
+                if (startStandalone) {
+                    const auto layout = menu.startDemolition ? Arena::Layout::breakers
+                                        : menu.startCampaign ? Arena::Layout::firstLight
+                                        : menu.startAssault  ? Arena::Layout::assault
+                                        : menu.startRoam     ? Arena::Layout::superflat
+                                                             : Arena::Layout::olympus;
+                    const auto name = menu.startDemolition ? "Breakers"
+                                      : menu.startCampaign ? "Heavenfall"
+                                      : menu.startAssault  ? "Olympus Assault"
+                                      : menu.startRoam     ? "Roam"
+                                                           : "Olympus";
+                    standaloneArena = loading.finish(loading.prepare_map(layout), name);
                 }
                 if (menu.startRange && !rangeArena)
                     rangeArena =
@@ -332,8 +338,8 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             }
             previous = Clock::now();
         }
-        if (menu.startAssault || menu.startOlympus || menu.startRoam) {
-            menu.startAssault = menu.startOlympus = menu.startRoam = false;
+        if (startStandalone) {
+            menu.startAssault = menu.startOlympus = menu.startRoam = menu.startDemolition = false;
             controls.deployment = menu.preview = menu.submit = -1;
             standaloneGame = std::make_unique<Game>(*standaloneArena, Chassis::pilot,
                                                      menu.presets.slots[menu.presets.selected].kit);
@@ -583,10 +589,20 @@ void play(birch::Renderer &renderer, Arena &arena, const std::filesystem::path &
             while (accumulated >= stepSeconds) {
                 const bool active = game.phase() == Phase::active;
                 const bool shot = game.campaign_shot();
+                const auto prior = game.match().stage;
                 const auto intent = game.team_match() ? controls.match_input(game)
                                                       : controls.combat_input(game);
                 game.step(intent, std::exchange(controls.deployment, -1));
-                if (game.assault_state() && (!game.player().armor || game.phase() != Phase::active))
+                if (game.match().demolition() && prior != game.match().stage) {
+                    controls.clear();
+                    controls.replay = controls.showRoster = false;
+                    controls.roundFocus = 0;
+                    SDL_SetWindowRelativeMouseMode(window, game.match().live());
+                    if (game.match().live())
+                        sound.new_run();
+                }
+                if (game.team_match() && (!game.player().armor || game.phase() != Phase::active ||
+                                          game.match().bombs.intermission || game.match().results()))
                     menu.preview = -1;
                 if (shot != game.campaign_shot())
                     controls.clear();

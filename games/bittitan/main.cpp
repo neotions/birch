@@ -66,6 +66,10 @@ int main(int argc, char **argv) {
             check_uplink();
             return 0;
         }
+        if (argc == 2 && option == "--breakers-check") {
+            check_breakers();
+            return 0;
+        }
         if (argc == 2 && option == "--fissure-check") {
             check_fissure();
             return 0;
@@ -85,7 +89,8 @@ int main(int argc, char **argv) {
             argc == 3 && (option == "--city-views" || option == "--lighting-views" ||
                           option == "--lighting-diag" || domViews || bakeMaps || viperViews ||
                           option == "--street-views" || option == "--first-light-views" || option == "--heavenfall-views" ||
-                          option == "--uplink-views" || option == "--fissure-views" || option == "--eden-views" ||
+                          option == "--uplink-views" || option == "--breakers-views" ||
+                          option == "--fissure-views" || option == "--eden-views" ||
                           option == "--range-views" || option == "--map-profile" || option == "--olympus-views" || option == "--assault-views");
         const bool sweep = argc == 3 && option == "--sweep";
         const bool capture = argc == 3 && (option == "--capture" || sweep || overhead ||
@@ -97,6 +102,7 @@ int main(int argc, char **argv) {
                    "--menu-check DIR | --menu-check-small DIR | --capture "
                    "DIR | --sweep DIR | "
                    "--overhead DIR | --domination-views[-small|-hd] DIR | --street-views DIR "
+                   "| --breakers-check | --breakers-views DIR "
                    "| --uplink-check | --uplink-views DIR | --fissure-check | --fissure-views DIR | --heavenfall-check | "
                    "--heavenfall-views DIR | --first-light-views DIR | --map-backdrops DIR | "
                    "--range-views DIR | --map-profile eden|downtown|range|olympus|uplink | --lighting-views DIR | "
@@ -182,6 +188,10 @@ int main(int argc, char **argv) {
                     throw std::runtime_error("Missing map view: " + std::string(view.image));
                 std::cerr << "Could not load " << view.image << '\n';
             }
+        }
+        if (cityViews && option == "--breakers-views") {
+            capture_breakers(renderer, birch::path_from_utf8(argv[2]));
+            return 0;
         }
         if (cityViews && option == "--uplink-views") {
             capture_uplink(renderer, birch::path_from_utf8(argv[2]));

@@ -1,3 +1,10 @@
+#include "fissure.hpp"
+#include "map_geometry.hpp"
+#include "surface_mesh.hpp"
+
+namespace bittitan {
+using namespace map_geometry;
+
 // Fissure: Patagonian fjord 16v16 Domination map for Bit Titans.
 // Structural geometry and traversal surfaces are authored once for host and client.
 // clang-format off
@@ -94,3 +101,5 @@ void Arena::build_fissure(bool render) {
         footprints_.push_back({0.F, fissure::shipZ, 132.F, 22.F, Landmark::building});
     }
 }
+
+} // namespace bittitan

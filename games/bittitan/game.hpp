@@ -8,6 +8,8 @@ inline constexpr float fighterCeiling = 350.F;
 #include "birch/recharge.hpp"
 #include "birch/render.hpp"
 #include "downtown.hpp"
+#include "demolition.hpp"
+#include "breakers_routes.hpp"
 #include "assault.hpp"
 #include "eden.hpp"
 #include "fissure.hpp"
@@ -52,20 +54,19 @@ struct BombDrill {
     static constexpr Vec3 site{-5.5F, 0, 13.F};
     static constexpr int plantTicks = 120, defuseTicks = 180, fuseTicks = 720, resetTicks = 240;
     static constexpr float radius = 14.F;
-    static constexpr int raiseTicks = 16;
+    static constexpr int raiseTicks = breakers::raiseTicks;
     int hold{}, fuse{}, cooldown{}, lift{}, displayTicks{};
     bool releaseRequired{}, defused{}, disarming{};
     bool available() const { return !releaseRequired && !cooldown; }
     int action_ticks() const { return disarming ? defuseTicks : plantTicks; }
     float strokes(int ticks) const {
-        const float duration = float(action_ticks() - raiseTicks);
-        return std::clamp(float(ticks - raiseTicks) / duration, 0.F, 1.F) * 6.F;
+        return breakers::key_strokes(ticks, action_ticks());
     }
     birch::EntityHandle charge{};
     bool near_site(Vec3 feet) const {
         return lengthSquared(feet - site) <= 2.5F * 2.5F;
     }
-    int interval() const { return fuse > 300 ? 60 : fuse > 120 ? 30 : 12; }
+    int interval() const { return breakers::beep_interval(fuse); }
 };
 struct Station {
     Lane lane;
@@ -935,6 +936,7 @@ struct HeroScan {
     birch::EntityHandle subject{};
 };
 void check_assault(bool fullRound);
+void check_breakers();
 class Game {
   public:
     static constexpr int doubleBase = DominationMatch::lastActor;
@@ -1117,6 +1119,7 @@ class Game {
     friend void check_heavenfall();
     friend void capture_heavenfall(birch::Renderer &, const std::filesystem::path &);
     friend void check_uplink();
+    friend void check_breakers();
     friend void profile_map(birch::Renderer &, std::string_view);
     friend void capture_uplink(birch::Renderer &, const std::filesystem::path &);
     friend void check_pilot_timing(Arena &arena);
@@ -1179,6 +1182,8 @@ class Game {
         bool humanInput{};
         Vec3 refuge{}, bearing{};
         int reconsider{};
+        Vec3 waypoint{};
+        int routeTick{}, routeSite{-1};
     };
     // Allocate once on the host. Client views never need the bot histories.
     std::vector<BotState> bots_;
@@ -1186,6 +1191,12 @@ class Game {
     std::array<PilotMetrics, 2> pilotMetrics_{};
     std::array<int, DominationMatch::seats + 1> flankLegs_{};
     void start_match();
+    void start_breakers(bool nextRound);
+    void step_breakers(const Input &input, int deployment);
+    void update_bombs();
+    void use_station(int id);
+    std::array<breakers::Routes, 2> breakersRoutes_{};
+    Vec3 breakers_goal(int id, Input &input, bool engaged);
     void rotate_match();
     std::optional<Vec3> pilot_pad(int id, int location) const;
     void advance_spawns();
